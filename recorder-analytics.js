@@ -219,6 +219,8 @@ const RecorderAnalytics = (() => {
     return {
       activeMs, totalDowns, rateTenths, gapMs, gapCount: focusGaps.length,
       quality, endedUtc, interrupted,
+      holds: new Map(session.keys.map(({physicalId, completedHolds, interruptedHolds, totalHoldMs}) =>
+        [physicalId, {completedHolds, interruptedHolds, totalHoldMs}])),
       keys: ranked(session.keys.map(({physicalId, downs}) => ({
         id: physicalId, label: keyLabel(physicalId), count: downs
       }))),
@@ -228,6 +230,40 @@ const RecorderAnalytics = (() => {
         count: chord.count
       })))
     };
+  }
+
+  function meanNumerator(left, right) {
+    return BigInt(left.totalHoldMs) * BigInt(right.completedHolds) -
+      BigInt(right.totalHoldMs) * BigInt(left.completedHolds);
+  }
+
+  function meanDifference(first, second) {
+    if (!first?.completedHolds || !second?.completedHolds) return null;
+    const a = BigInt(first.completedHolds);
+    const b = BigInt(second.completedHolds);
+    // Keep the exact difference until rounding to tenths of a millisecond.
+    return roundRatio(meanNumerator(second, first) * 10n, a * b);
+  }
+
+  function meanTenths(hold) {
+    return hold?.completedHolds ? roundRatio(BigInt(hold.totalHoldMs) * 10n, BigInt(hold.completedHolds)) : null;
+  }
+
+  function sortedHolds(rows, side, metric, ascending) {
+    return rows.slice().sort((a, b) => {
+      const left = a[side];
+      const right = b[side];
+      const hasLeft = metric === 'mean' ? !!left?.completedHolds : !!left;
+      const hasRight = metric === 'mean' ? !!right?.completedHolds : !!right;
+      if (hasLeft !== hasRight) return hasLeft ? -1 : 1;
+      if (!hasLeft) return compareIds(a, b);
+      const diff = metric === 'mean'
+        ? meanNumerator(left, right)
+        : left.totalHoldMs - right.totalHoldMs;
+      if (diff > 0) return ascending ? 1 : -1;
+      if (diff < 0) return ascending ? -1 : 1;
+      return compareIds(a, b);
+    });
   }
 
   function compareRows(firstRows, secondRows, firstActive, secondActive) {
@@ -309,7 +345,7 @@ const RecorderAnalytics = (() => {
     return summarize(session, gapMs, totalDowns, interrupted);
   }
 
-  return {maxBytes, readSession, compareSessions, keyLabel};
+  return {maxBytes, readSession, compareSessions, keyLabel, meanDifference, meanTenths, sortedHolds};
 })();
 
 if (typeof module !== 'undefined') module.exports = RecorderAnalytics;

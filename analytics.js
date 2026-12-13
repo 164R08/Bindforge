@@ -2,6 +2,7 @@
 
 (() => {
   const {maxBytes, readSession, compareSessions, keyLabel} = RecorderAnalytics;
+  const {meanDifference, meanTenths, sortedHolds} = RecorderAnalytics;
   const element = id => document.getElementById(id);
   const number = new Intl.NumberFormat('ru-RU');
   const seconds = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 3, maximumFractionDigits: 3});
@@ -17,7 +18,7 @@
   const openComparison = element('open-comparison');
   const rankings = new Map();
   const renderMap = AnalyticsMap.mount(element('activity-map'), {
-    keyLabel, count: number.format, rate, signedRate
+    keyLabel, count: number.format, rate, signedRate, showHolds
   });
 
   function duration(ms) {
@@ -30,15 +31,91 @@
     return parts.join(' ');
   }
 
+  function decimal(tenths, signed = false, trimZero = false) {
+    const sign = tenths < 0n ? '−' : signed && tenths > 0n ? '+' : '';
+    const value = tenths < 0n ? -tenths : tenths;
+    const fraction = trimZero && value % 10n === 0n ? '' : `,${value % 10n}`;
+    return sign + number.format(value / 10n) + fraction;
+  }
+
   function rate(tenths) {
-    if (tenths === null) return 'Частота недоступна';
-    return `${number.format(tenths / 10n)},${tenths % 10n}`;
+    return tenths === null ? 'Частота недоступна' : decimal(tenths);
   }
 
   function signedRate(tenths) {
-    if (tenths === null) return '—';
-    if (tenths === 0n) return rate(tenths);
-    return tenths < 0n ? `−${rate(-tenths)}` : `+${rate(tenths)}`;
+    return tenths === null ? '—' : decimal(tenths, true);
+  }
+
+  function milliseconds(tenths, signed = false) {
+    if (tenths === null) return 'Нет данных';
+    return decimal(tenths, signed, true) + ' мс';
+  }
+
+  function holdValues(hold) {
+    return [
+      number.format(hold?.completedHolds ?? 0),
+      number.format(hold?.interruptedHolds ?? 0),
+      milliseconds(meanTenths(hold)),
+      duration(hold?.totalHoldMs ?? 0)
+    ];
+  }
+
+  function showHolds(id) {
+    const panel = element('map-holds');
+    const a = first.session.data.holds.get(id);
+    const b = second.session?.data.holds.get(id);
+    panel.replaceChildren();
+    function line(title, hold) {
+      const [completed, interrupted, mean, total] = holdValues(hold);
+      const p = panel.appendChild(document.createElement('p'));
+      p.append(title + ' · В среднем ');
+      p.appendChild(document.createElement('strong')).textContent = mean;
+      p.append(` · Суммарно ${total} · Завершено ${completed} · Прервано ${interrupted}`);
+    }
+    line(second.session ? 'Удержания первой сессии' : 'Удержания', a);
+    if (second.session) {
+      line('Удержания второй сессии', b);
+      panel.appendChild(document.createElement('p')).textContent =
+        'Разница средних — ' + milliseconds(meanDifference(a, b), true);
+    }
+  }
+
+  function holdCells(row, {label, first: a, second: b}) {
+    const title = row.appendChild(document.createElement('th'));
+    title.scope = 'row';
+    title.textContent = label;
+    const values = holdValues(a);
+    if (!second.session) {
+      for (const value of values) row.insertCell().textContent = value;
+      return;
+    }
+    const other = holdValues(b);
+    function pair(left, right) {
+      const cell = row.insertCell();
+      cell.appendChild(document.createElement('span')).textContent = left;
+      cell.appendChild(document.createElement('span')).textContent = right;
+    }
+    pair('Первая', 'Вторая');
+    values.forEach((value, i) => pair(value, other[i]));
+    row.insertCell().textContent = milliseconds(meanDifference(a, b), true);
+  }
+
+  function renderHolds() {
+    const a = first.session.data.holds;
+    const b = second.session?.data.holds;
+    const rows = Array.from(new Set([...a.keys(), ...(b?.keys() ?? [])]), id => ({
+      id, label: keyLabel(id), first: a.get(id), second: b?.get(id)
+    }));
+    for (const id of ['hold-side', 'hold-session', 'hold-delta', 'hold-note']) {
+      element(id).hidden = !b;
+    }
+    if (!b) element('hold-side').value = 'first';
+    element('hold-controls').hidden = !rows.length;
+    element('holds-empty').textContent = b ? 'В обеих записях нет удержаний.' : 'В записи нет удержаний.';
+    const ordered = sortedHolds(rows, element('hold-side').value, element('hold-metric').value,
+      element('hold-order').value === 'asc');
+    renderRanking('holds', ordered, holdCells);
+    element('holds').hidden = false;
   }
 
   function partialReason({quality, endedUtc, activeMs, interrupted}) {
@@ -132,6 +209,7 @@
   }
 
   function showSessions() {
+    renderHolds();
     const comparing = second.session !== null;
     openFile.textContent = comparing ? 'Заменить первую сессию' : 'Открыть JSON';
     openComparison.textContent = comparing ? 'Заменить вторую сессию' : 'Сравнить с другой сессией';
@@ -188,7 +266,8 @@
   openComparison.addEventListener('click', () => second.input.click());
   first.input.addEventListener('change', () => importSession(first));
   second.input.addEventListener('change', () => importSession(second));
-  for (const kind of ['keys', 'chords', 'compare-keys', 'compare-chords']) {
+  element('hold-controls').addEventListener('change', renderHolds);
+  for (const kind of ['keys', 'chords', 'compare-keys', 'compare-chords', 'holds']) {
     element(`${kind}-more`).addEventListener('click', () => appendRows(kind));
   }
   element('close-comparison').addEventListener('click', () => {

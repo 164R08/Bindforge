@@ -110,6 +110,43 @@
         <button id="compare-chords-more" class="more" type="button" hidden>Показать ещё</button>
       </section>
     </section>
+    <section id="holds" class="ranking comparison-ranking" aria-labelledby="holds-title" hidden>
+      <div class="comparison-heading">
+        <h3 id="holds-title">Удержания</h3>
+        <div class="session-actions" id="hold-controls">
+          <select id="hold-side" aria-label="Сессия для сортировки" hidden>
+            <option value="first">Первая сессия</option>
+            <option value="second">Вторая сессия</option>
+          </select>
+          <select id="hold-metric" aria-label="Сортировать по">
+            <option value="mean">Средняя длительность</option>
+            <option value="total">Суммарная длительность</option>
+          </select>
+          <select id="hold-order" aria-label="Порядок сортировки">
+            <option value="desc">По убыванию</option>
+            <option value="asc">По возрастанию</option>
+          </select>
+        </div>
+      </div>
+      <p class="muted detail">Recorder измеряет длительность завершённых удержаний. Удержания разных клавиш могут пересекаться.</p>
+      <p id="hold-note" class="muted detail" hidden>Разница средних — вторая сессия минус первая, до округления.</p>
+      <p id="holds-empty" class="muted" hidden>В записи нет удержаний.</p>
+      <div class="hold-scroll" role="region" aria-label="Статистика удержаний" tabindex="0">
+        <table id="holds-table" aria-labelledby="holds-title">
+          <thead><tr>
+            <th scope="col">Клавиша или кнопка</th>
+            <th scope="col" id="hold-session">Сессия</th>
+            <th scope="col">Завершено</th>
+            <th scope="col">Прервано</th>
+            <th scope="col">В среднем</th>
+            <th scope="col">Суммарно</th>
+            <th scope="col" id="hold-delta">Разница средних</th>
+          </tr></thead>
+          <tbody id="holds-rows"></tbody>
+        </table>
+      </div>
+      <button id="holds-more" class="more" type="button" hidden>Показать ещё</button>
+    </section>
     <template id="comparison-card">
       <div class="session-card">
         <h3></h3>
@@ -139,7 +176,10 @@
         </div>
       </div>
       <p id="map-unavailable" class="muted" hidden>При нулевом активном времени подсветка разницы недоступна.</p>
-      <p id="map-details" role="status"></p>
+      <div class="map-selection" role="status">
+        <p id="map-details"></p>
+        <div id="map-holds"></div>
+      </div>
       <div class="map-devices">
         <div class="map-scroll" role="region" aria-label="Клавиатура без цифрового блока" tabindex="0">
           <div id="map-keyboard" class="map-keyboard"></div>
@@ -149,7 +189,7 @@
           <div id="map-mouse" class="map-mouse"></div>
         </div>
       </div>
-      <p class="map-hint muted">Остальные коды и сочетания доступны в таблицах.</p>
+      <p class="map-hint muted">Остальные коды и сочетания доступны в таблицах. <a href="#holds">К таблице удержаний</a></p>
     </section>
   </main>
 </body>

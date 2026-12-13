@@ -38,7 +38,7 @@ h3 { font-size: 1.1rem; }
 }
 .comparison-heading { justify-content: space-between; }
 .muted { color: #b6c4d2; }
-button {
+button, select {
   min-height: 44px;
   padding: 8px 16px;
   border: 1px solid #53697c;
@@ -52,7 +52,7 @@ button {
 button:hover { background: #33475b; }
 .primary { border-color: #b9e5e1; background: #a4d6d3; color: #12282c; }
 .primary:hover { background: #b9e5e1; }
-:is(a, button):focus-visible { outline: 2px solid #b9e5e1; outline-offset: 4px; }
+:is(a, button, select):focus-visible { outline: 2px solid #b9e5e1; outline-offset: 4px; }
 [role="status"]:not(:empty), [role="alert"]:not(:empty) { margin-top: 12px; }
 [role="alert"]:empty { padding: 0; border: 0; }
 #session, #comparison { margin-top: 28px; }
@@ -114,7 +114,7 @@ tbody tr:last-child td { border-bottom: 0; }
   align-items: baseline;
   gap: 4px 12px;
 }
-.map-header a { color: #b9e5e1; }
+.activity-map a { color: #b9e5e1; }
 .map-legend, .map-hint, #map-unavailable { font-size: .875rem; margin-top: 8px; }
 .map-legend > div { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -130,7 +130,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .map-swatch-low { background: color-mix(in srgb, var(--map-up) 16%, var(--map-base)); }
 .map-swatch-high { background: color-mix(in srgb, var(--map-up) 64%, var(--map-base)); }
 .map-swatch-down { background: color-mix(in srgb, var(--map-down) 64%, var(--map-base)); }
-#map-details {
+.map-selection {
   min-height: 48px;
   margin-block: 10px 12px;
   padding: 8px 10px;
@@ -139,6 +139,18 @@ tbody tr:last-child td { border-bottom: 0; }
   background: #141d28;
   font-variant-numeric: tabular-nums;
 }
+#map-holds { margin-top: 6px; font-size: .925rem; color: #c1ceda; }
+#map-holds strong { color: #a4d6d3; }
+#map-holds p + p { margin-top: 4px; }
+#hold-controls { max-width: 100%; }
+#hold-controls select { max-width: 100%; padding-inline: 8px; font-size: .9rem; }
+.hold-scroll { overflow-x: auto; }
+#holds-table :is(td, th) { white-space: nowrap; padding-inline: 8px; text-align: right; }
+#holds-table th:first-child { text-align: left; padding-left: 0; }
+#holds-table tbody th { color: inherit; font-size: inherit; }
+#holds-table tbody tr:last-child th { border-bottom: 0; }
+#holds-table span { display: block; }
+#holds-table span + span { color: #a4d6d3; }
 .map-devices {
   display: flex;
   flex-wrap: wrap;

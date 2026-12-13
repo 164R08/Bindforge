@@ -3,6 +3,7 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const {maxBytes, readSession, compareSessions} = require('../recorder-analytics.js');
+const {meanTenths, meanDifference, sortedHolds} = require('../recorder-analytics.js');
 const {mapReadings} = require('../analytics-map.js');
 
 const v1 = readFileSync(join(__dirname, 'fixtures/analytics/session-v1.json'));
@@ -173,6 +174,58 @@ function measuredSession(file, activeMs, keys, chords = []) {
   session.quality.failureCode = activeMs === 0 ? 'NO_CONFIRMED_INPUT' : null;
   return decode(session);
 }
+
+test('T41: both example versions preserve completed keyboard holds', () => {
+  for (const file of [v1, v2]) {
+    const {holds} = readSession(file);
+    assert.equal(meanTenths(holds.get('key.10')), 1200n);
+    assert.equal(meanTenths(holds.get('key.38')), 1400n);
+    assert.equal(meanTenths(holds.get('key.E0.38')), null);
+  }
+});
+
+test('T41: mouse holds exclude interruptions and distinguish zero from missing data', () => {
+  for (const file of [v1, v2]) {
+    const {holds} = measuredSession(file, 1000, [
+      {...key('mouse.button1', 3), completedHolds: 2, interruptedHolds: 1, totalHoldMs: 191},
+      {...key('mouse.button2'), completedHolds: 0, interruptedHolds: 1},
+      key('mouse.button3')
+    ]);
+    assert.equal(meanTenths(holds.get('mouse.button1')), 955n);
+    assert.equal(meanTenths(holds.get('mouse.button2')), null);
+    assert.equal(meanTenths(holds.get('mouse.button3')), 0n);
+    assert.equal(meanDifference(holds.get('mouse.button2'), holds.get('mouse.button1')), null);
+    assert.equal(meanDifference(holds.get('mouse.button1'), undefined), null);
+  }
+});
+
+test('T41: signed mean difference uses unrounded ratios, including large counts', () => {
+  const a = {totalHoldMs: 120, completedHolds: 1};
+  const b = {totalHoldMs: 190, completedHolds: 2};
+  assert.equal(meanDifference(a, b), -250n);
+  assert.equal(meanDifference(b, a), 250n);
+  assert.equal(meanDifference({totalHoldMs: 1, completedHolds: 3}, {totalHoldMs: 2, completedHolds: 3}), 3n);
+  const huge = {totalHoldMs: Number.MAX_SAFE_INTEGER, completedHolds: 20};
+  assert.equal(meanDifference(huge, {...huge, totalHoldMs: huge.totalHoldMs - 1}), -1n);
+});
+
+test('T41: sorting by session, mean or total retains missing entries last and leaves source intact', () => {
+  const short = {totalHoldMs: 90, completedHolds: 1};
+  const long = {totalHoldMs: 120, completedHolds: 2};
+  const rows = [
+    {id: 'c', first: {totalHoldMs: 0, completedHolds: 0}},
+    {id: 'b', first: long, second: short},
+    {id: 'a', first: short, second: long}
+  ];
+  const order = (...args) => sortedHolds(rows, ...args).map(row => row.id).join('');
+  assert.equal(order('first', 'mean', false), 'abc');
+  assert.equal(order('first', 'mean', true), 'bac');
+  assert.equal(order('second', 'mean', false), 'bac');
+  assert.equal(order('first', 'total', false), 'bac');
+  assert.equal(order('first', 'total', true), 'cab');
+  assert.equal(order('second', 'total', true), 'bac');
+  assert.deepEqual(rows.map(row => row.id), ['c', 'b', 'a']);
+});
 
 test('T37: compare v1 and v2 rates by physical key and full combination', () => {
   const first = measuredSession(v1, 60000, [key('key.10', 12), key('key.38', 4)], [

@@ -89,6 +89,14 @@ async function testPage(cdp, tmp) {
   const current = resolve(__dirname, 'fixtures/analytics/session-v2.json');
   const legacy = resolve(__dirname, 'fixtures/analytics/session-v1.json');
   const originals = [current, legacy].map(file => readFileSync(file));
+  const holdLabels = () => evaluate("[...document.querySelectorAll('#holds-rows th')].map(th => th.textContent)");
+  async function sortHolds(id, value) {
+    await evaluate(`(() => {
+      const select = document.getElementById('${id}');
+      select.value = '${value}';
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    })()`);
+  }
 
   for (const [file, name] of [[current, 'session-v2.json'], [legacy, 'session-v1.json']]) {
     await choose([file]);
@@ -100,6 +108,11 @@ async function testPage(cdp, tmp) {
     assert.equal(await cell('gap-time'), '0,060 с суммарно');
     assert.match(await cell('quality'), /Запись неполная.*не подтверждена/);
     assert.equal(await cell('chords-rows'), 'Левый Alt + Q1');
+    await selectMapKey('key.10');
+    assert.match(await cell('map-holds'), /В среднем 120 мс · Суммарно 0,120 с · Завершено 1 · Прервано 0/);
+    await selectMapKey('key.38');
+    assert.match(await cell('map-holds'), /В среднем 140 мс/);
+    assert.deepEqual(await holdLabels(), ['Левый Alt', 'Q']);
   }
   assert.equal(await evaluate("document.getElementById('activity-map').dataset.mode"), 'single');
   assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.level`), '5');
@@ -112,6 +125,7 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('map-details'), 'Левый Alt · Нажатия — 1');
   await selectMapKey('key.E0.38');
   assert.equal(await cell('map-details'), 'Правый Alt · Нажатия — 0');
+  assert.match(await cell('map-holds'), /В среднем Нет данных/);
 
   await choose([]);
   assert.equal(await cell('session-name'), 'session-v1.json');
@@ -123,6 +137,15 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('session-name'), 'session-v1.json');
   assert.equal(await cell('total-downs'), '2');
 
+  const interrupted = join(tmp, 'interrupted.json');
+  const cut = JSON.parse(originals[0]);
+  Object.assign(cut.keys[0], {completedHolds: 0, interruptedHolds: 1, totalHoldMs: 0});
+  writeFileSync(interrupted, JSON.stringify(cut));
+  await choose([interrupted]);
+  await until(async () => await cell('session-name') === 'interrupted.json', 'interrupted hold');
+  await selectMapKey('key.10');
+  assert.match(await cell('map-holds'), /Нет данных · Суммарно 0 с · Завершено 0 · Прервано 1/);
+  assert.match(await cell('holds-rows'), /Нет данных/);
   const zero = join(tmp, 'zero.json');
   const session = JSON.parse(originals[0]);
   session.keys = [];
@@ -134,6 +157,8 @@ async function testPage(cdp, tmp) {
   await choose([zero]);
   await until(async () => await cell('session-name') === 'zero.json', 'zero session loaded');
   assert.equal(await cell('active-time'), '0 с');
+  assert.equal(await evaluate("document.getElementById('holds-table').hidden"), true);
+  assert.deepEqual(await holdLabels(), []);
   assert.equal(await cell('rate'), 'Частота недоступна');
   assert.equal(await cell('import-error'), '');
   assert.equal(await evaluate("!document.querySelector('#keys-empty').hidden && !document.querySelector('#chords-empty').hidden"), true);
@@ -149,6 +174,9 @@ async function testPage(cdp, tmp) {
   await choose([many]);
   await until(async () => await cell('session-name') === 'many.json', 'long ranking loaded');
   assert.equal(await evaluate("document.querySelector('#keys-rows').rows.length"), 100);
+  assert.equal((await holdLabels()).length, 100);
+  await evaluate("document.querySelector('#holds-more').click()");
+  assert.equal((await holdLabels()).length, 101);
   await evaluate("document.querySelector('#keys-more').click()");
   assert.equal(await evaluate("document.querySelector('#keys-rows').rows.length"), 101);
   assert.equal(await evaluate("document.querySelector('#keys-more').hidden"), true);
@@ -185,8 +213,9 @@ async function testPage(cdp, tmp) {
   function writeMeasurement(name, sample, activeMs, status) {
     const data = JSON.parse(sample);
     data.keys[0].downs = data.keys[0].completedHolds = 12;
+    data.keys[0].totalHoldMs = 12 * (data.schemaVersion === 1 ? 120 : 95);
     if (data.schemaVersion === 1) {
-      data.keys.push({physicalId: 'mouse.button1', downs: 2, completedHolds: 2, interruptedHolds: 0, totalHoldMs: 0, repeatMakes: 0});
+      data.keys.push({physicalId: 'mouse.button1', downs: 2, completedHolds: 2, interruptedHolds: 0, totalHoldMs: 300, repeatMakes: 0});
     } else {
       data.keys.push({physicalId: 'key.E1.3B', downs: 3, completedHolds: 3, interruptedHolds: 0, totalHoldMs: 0});
     }
@@ -217,6 +246,13 @@ async function testPage(cdp, tmp) {
   await evaluate("window.delayedReadName = ''");
   await choose([short]);
   await until(async () => await cell('session-name') === 'short-v1.json', 'first comparison file loaded');
+  assert.deepEqual(await holdLabels(), ['ЛКМ', 'Левый Alt', 'Q']);
+  await sortHolds('hold-metric', 'total');
+  assert.deepEqual(await holdLabels(), ['Q', 'ЛКМ', 'Левый Alt']);
+  await sortHolds('hold-order', 'asc');
+  assert.deepEqual(await holdLabels(), ['Левый Alt', 'ЛКМ', 'Q']);
+  await sortHolds('hold-order', 'desc');
+  await sortHolds('hold-metric', 'mean');
   await choose([long], 'open-comparison');
   await until(async () => (await comparisonNames())[1] === 'long-v2.json', 'comparison loaded');
   assert.deepEqual(await comparisonNames(), ['short-v1.json', 'long-v2.json']);
@@ -234,9 +270,15 @@ async function testPage(cdp, tmp) {
   assert.deepEqual(await comparisonRow('keys', 'key.E1.3B'), ['key.E1.3B', '0', '0,0 / мин', '3', '1,5 / мин', '+1,5']);
   assert.equal(await evaluate(`document.querySelector(${mapKey('key.E1.3B')}) === null`), true);
   await selectMapKey('mouse.button1');
+  assert.match(await cell('map-holds'), /150 мс.*Нет данных.*Разница средних — Нет данных/);
+  await sortHolds('hold-side', 'second');
+  assert.deepEqual(await holdLabels(), ['Левый Alt', 'Q', 'key.E1.3B', 'ЛКМ']);
+  assert.equal(await evaluate("document.querySelector('#holds-rows').rows[1].lastElementChild.textContent"), '−25 мс');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.match(await cell('map-details'), /^ЛКМ · Первая — 2 .*Разница — −2,0 \/ мин$/);
   await selectMapKey('key.10');
   assert.equal(await cell('map-details'), 'Q · Первая — 12 (12,0 / мин) · Вторая — 12 (6,0 / мин) · Разница — −6,0 / мин');
+  assert.match(await cell('map-holds'), /120 мс.*95 мс.*Разница средних — −25 мс/);
 
   await choose([], 'open-comparison');
   await choose([invalid], 'open-comparison');
@@ -255,6 +297,7 @@ async function testPage(cdp, tmp) {
   assert.equal(await evaluate("document.getElementById('map-legend').hidden && !document.getElementById('map-unavailable').hidden"), true);
   assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.level`), '0');
   assert.match(await cell('map-details'), /Вторая — 0 \(частота недоступна\) · Разница недоступна$/);
+  assert.match(await cell('map-holds'), /Разница средних — Нет данных$/);
 
   // Reads in the two slots may finish in either order. Closing cancels a pending second read.
   await evaluate("window.delayedReadName = 'short-v1.json'; window.releaseOldRead = null");
@@ -267,6 +310,8 @@ async function testPage(cdp, tmp) {
   assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '6,0 / мин', '12', '12,0 / мин', '+6,0']);
   assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.direction`), 'increase');
   assert.match(await cell('map-details'), /Разница — \+6,0 \/ мин$/);
+  assert.match(await cell('map-holds'), /Разница средних — \+25 мс$/);
+  assert.equal(await evaluate("document.querySelector('#holds-rows').rows[2].lastElementChild.textContent"), '+25 мс');
 
   await evaluate("window.delayedReadName = 'zero.json'; window.releaseOldRead = null");
   await choose([zero], 'open-comparison');
@@ -279,6 +324,8 @@ async function testPage(cdp, tmp) {
   assert.deepEqual(await comparisonNames(), []);
   assert.equal(await evaluate("document.getElementById('activity-map').parentElement.id"), 'single-map');
   assert.equal(await cell('map-details'), 'Q · Нажатия — 12');
+  assert.match(await cell('map-holds'), /^Удержания · В среднем 95 мс/);
+  assert.equal(await evaluate("document.getElementById('hold-side').hidden"), true);
   for (const [index, file] of comparisonFiles.entries()) assert.deepEqual(readFileSync(file), savedComparisons[index]);
 
   const storage = await evaluate(`(async () => ({
@@ -321,7 +368,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T36, T38 and T40: import, comparison, keyboard and mouse map, mobile width and local-only processing passed.');
+    console.log('T36, T38, T40 and T42: import, comparison, map, holds, mobile width and local-only processing passed.');
   } finally {
     cdp?.close();
     child.kill();
