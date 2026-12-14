@@ -220,6 +220,22 @@ const RecorderAnalytics = (() => {
   function summarize(session, gapMs, totalDowns, interrupted) {
     const {activeMs, focusGaps, quality, endedUtc} = session;
     const rateTenths = perMinute(totalDowns, BigInt(activeMs));
+    const usage = new Map(session.keys.map(({physicalId, downs}) =>
+      [physicalId, {downs: BigInt(downs), participations: 0n, chords: new Map()}]));
+    const chords = session.chords.map(chord => {
+      const row = {
+        id: chordId(chord),
+        label: [...chord.modifiers, chord.physicalId].map(keyLabel).join(' + '),
+        count: chord.count
+      };
+      // Each chord belongs once to its main key and once to each held modifier.
+      for (const id of [chord.physicalId, ...chord.modifiers]) {
+        const entry = usage.get(id);
+        entry.participations += BigInt(row.count);
+        entry.chords.set(row.id, row);
+      }
+      return row;
+    });
     return {
       activeMs, totalDowns, rateTenths, gapMs, gapCount: focusGaps.length,
       quality, endedUtc, interrupted, altModifierPhysicalId: session.altModifierPhysicalId,
@@ -228,11 +244,52 @@ const RecorderAnalytics = (() => {
       keys: ranked(session.keys.map(({physicalId, downs}) => ({
         id: physicalId, label: keyLabel(physicalId), count: downs
       }))),
-      chords: ranked(session.chords.map(chord => ({
-        id: chordId(chord),
-        label: [...chord.modifiers, chord.physicalId].map(keyLabel).join(' + '),
-        count: chord.count
-      })))
+      chords: ranked(chords), usage
+    };
+  }
+
+  function keyUsage(id, first, second) {
+    const modifier = isModifier(id, first.altModifierPhysicalId);
+    if (second && modifier !== isModifier(id, second.altModifierPhysicalId)) {
+      // Shares of presses and shares of participations have different denominators.
+      const left = keyUsage(id, first);
+      const right = keyUsage(id, second);
+      return {
+        mixed: true, left, right,
+        rows: [
+          ...left.rows.map(row => ({...row, right: null})),
+          ...right.rows.map(row => ({label: row.label, left: null, right: row.left, secondShare: row.firstShare}))
+        ]
+      };
+    }
+    const empty = {downs: 0n, participations: 0n, chords: new Map()};
+    const a = first.usage.get(id) ?? empty;
+    const b = second?.usage.get(id) ?? empty;
+    const baseA = modifier ? a.participations : a.downs;
+    const baseB = modifier ? b.participations : b.downs;
+    function values(label, left, right) {
+      return {
+        label, left, right,
+        firstShare: baseA ? roundRatio(left * 1000n, baseA) : null,
+        secondShare: baseB ? roundRatio(right * 1000n, baseB) : null,
+        delta: baseA && baseB
+          ? roundRatio((right * baseA - left * baseB) * 1000n, baseA * baseB) : null
+      };
+    }
+    const rows = Array.from(new Map([...a.chords, ...b.chords]).values(), row => ({
+      id: row.id,
+      ...values(row.label, BigInt(a.chords.get(row.id)?.count ?? 0), BigInt(b.chords.get(row.id)?.count ?? 0))
+    }));
+    rows.sort((x, y) => {
+      const diff = y.left + y.right - x.left - x.right;
+      return diff > 0n ? 1 : diff < 0n ? -1 : compareIds(x, y);
+    });
+    if (!modifier && (baseA || baseB)) {
+      rows.unshift(values('Без модификаторов', a.downs - a.participations, b.downs - b.participations));
+    }
+    return {
+      modifier, rows,
+      summary: values(modifier ? 'Участия в сочетаниях' : 'С модификаторами', a.participations, b.participations)
     };
   }
 
@@ -354,7 +411,7 @@ const RecorderAnalytics = (() => {
     return summarize(session, gapMs, totalDowns, interrupted);
   }
 
-  return {maxBytes, readSession, compareSessions, keyLabel, meanDifference, meanTenths, sortedHolds};
+  return {maxBytes, readSession, compareSessions, keyLabel, keyUsage, meanDifference, meanTenths, sortedHolds};
 })();
 
 if (typeof module !== 'undefined') module.exports = RecorderAnalytics;

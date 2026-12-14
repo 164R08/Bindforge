@@ -142,6 +142,7 @@ tbody tr:last-child td { border-bottom: 0; }
 #map-holds { margin-top: 6px; font-size: .925rem; color: #c1ceda; }
 #map-holds strong { color: #a4d6d3; }
 #map-holds p + p { margin-top: 4px; }
+#usage-summary { margin-top: 6px; color: #a4d6d3; }
 #session-alt, .session-alt { margin-block: 6px; }
 #map-alt { margin-top: 8px; color: #f9dfa8; overflow-wrap: anywhere; }
 #map-extra { margin-top: 6px; }
@@ -154,6 +155,12 @@ tbody tr:last-child td { border-bottom: 0; }
   font-size: .65rem;
   line-height: 1;
 }
+.usage { margin-top: 16px; border-top: 1px solid #344250; padding-top: 12px; }
+.usage h4 { margin: 0 0 4px; }
+#usage-empty { margin-top: 8px; }
+#usage-table .detail { color: #a4d6d3; }
+.activity-map[data-mode="single"] #usage-table th:first-child { width: 65%; }
+.activity-map[data-mode="single"] #usage-table .detail { display: inline-block; margin-left: 12px; }
 #hold-controls { max-width: 100%; }
 #hold-controls select { max-width: 100%; padding-inline: 8px; font-size: .9rem; }
 .hold-scroll { overflow-x: auto; }
@@ -231,6 +238,24 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (max-width: 760px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rankings, .comparison-sessions { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 520px) {
+  .activity-map[data-mode="comparison"] #usage-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .activity-map[data-mode="comparison"] #usage-table th:first-child {
+    grid-column: 1 / -1;
+    width: auto;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .activity-map[data-mode="comparison"] #usage-table thead th:first-child {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  #usage-table :is(td, th):not(:first-child) { padding-left: 0; }
 }
 
 @media (max-width: 350px) {

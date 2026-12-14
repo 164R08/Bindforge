@@ -89,6 +89,8 @@ async function testPage(cdp, tmp) {
   const current = resolve(__dirname, 'fixtures/analytics/session-v2.json');
   const legacy = resolve(__dirname, 'fixtures/analytics/session-v1.json');
   const originals = [current, legacy].map(file => readFileSync(file));
+  const usageRows = () => evaluate(`[...document.querySelectorAll('#usage-rows tr')].map(row =>
+    [...row.cells].map(cell => [...cell.childNodes].map(node => node.textContent).join(' ')))`);
   const holdLabels = () => evaluate("[...document.querySelectorAll('#holds-rows th')].map(th => th.textContent)");
   async function sortHolds(id, value) {
     await evaluate(`(() => {
@@ -110,7 +112,10 @@ async function testPage(cdp, tmp) {
     assert.equal(await cell('chords-rows'), 'Левый Alt + Q1');
     await selectMapKey('key.10');
     assert.match(await cell('map-holds'), /В среднем 120 мс · Суммарно 0,120 с · Завершено 1 · Прервано 0/);
+    assert.deepEqual(await usageRows(), [['Без модификаторов', '0 0%'], ['Левый Alt + Q', '1 100%']]);
+    assert.equal(await cell('usage-summary'), 'С модификаторами · 1 (100%)');
     await selectMapKey('key.38');
+    assert.deepEqual(await usageRows(), [['Левый Alt + Q', '1 100%']]);
     assert.match(await cell('map-holds'), /В среднем 140 мс/);
     assert.deepEqual(await holdLabels(), ['Левый Alt', 'Q']);
   }
@@ -125,6 +130,8 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('map-details'), 'Левый Alt · Нажатия — 1');
   await selectMapKey('key.E0.38');
   assert.equal(await cell('map-details'), 'Правый Alt · Нажатия — 0');
+  assert.equal(await evaluate("document.getElementById('usage-table').hidden"), true);
+  assert.deepEqual(await usageRows(), []);
   assert.match(await cell('map-holds'), /В среднем Нет данных/);
 
   await choose([]);
@@ -298,6 +305,7 @@ async function testPage(cdp, tmp) {
   assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.level`), '0');
   assert.match(await cell('map-details'), /Вторая — 0 \(частота недоступна\) · Разница недоступна$/);
   assert.match(await cell('map-holds'), /Разница средних — Нет данных$/);
+  assert.deepEqual((await usageRows())[1], ['Левый Alt + Q', '1 8,3%', '0 —', '—']);
 
   // Reads in the two slots may finish in either order. Closing cancels a pending second read.
   await evaluate("window.delayedReadName = 'short-v1.json'; window.releaseOldRead = null");
@@ -326,7 +334,48 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('map-details'), 'Q · Нажатия — 12');
   assert.match(await cell('map-holds'), /^Удержания · В среднем 95 мс/);
   assert.equal(await evaluate("document.getElementById('hold-side').hidden"), true);
+  assert.deepEqual((await usageRows())[1], ['Левый Alt + Q', '1 8,3%']);
   for (const [index, file] of comparisonFiles.entries()) assert.deepEqual(readFileSync(file), savedComparisons[index]);
+
+  // One Alt press accompanies four Q presses and a mouse click in v1.
+  const usageFiles = [short, long].map((file, i) => {
+    const data = JSON.parse(readFileSync(file));
+    data.keys[0].downs = data.keys[0].completedHolds = 20;
+    data.chords[0].count = i ? 7 : 4;
+    if (!i) data.chords.push({physicalId: 'mouse.button1', modifiers: ['key.38'], count: 1});
+    const path = join(tmp, 'usage-v' + data.schemaVersion + '.json');
+    writeFileSync(path, JSON.stringify(data));
+    return path;
+  });
+  const savedUsage = usageFiles.map(file => readFileSync(file));
+  await choose([usageFiles[0]]);
+  await until(async () => await cell('session-name') === 'usage-v1.json', 'usage v1');
+  await selectMapKey('key.38');
+  assert.equal(await cell('map-details'), 'Левый Alt · Нажатия — 1');
+  assert.equal(await cell('usage-summary'), 'Участия в сочетаниях · 5');
+  assert.deepEqual(await usageRows(), [['Левый Alt + Q', '4 80%'], ['Левый Alt + ЛКМ', '1 20%']]);
+  await selectMapKey('mouse.button1');
+  assert.deepEqual(await usageRows(), [['Без модификаторов', '1 50%'], ['Левый Alt + ЛКМ', '1 50%']]);
+  await choose([usageFiles[1]], 'open-comparison');
+  await until(async () => (await comparisonNames())[1] === 'usage-v2.json', 'usage v2');
+  assert.deepEqual((await usageRows())[1], ['Левый Alt + ЛКМ', '1 50%', '0 —', '—']);
+  await selectMapKey('key.38');
+  assert.deepEqual((await usageRows())[1], ['Левый Alt + ЛКМ', '1 20%', '0 0%', '−20 п. п.']);
+  await selectMapKey('key.10');
+  assert.deepEqual(await usageRows(), [
+    ['Без модификаторов', '16 80%', '13 65%', '−15 п. п.'],
+    ['Левый Alt + Q', '4 20%', '7 35%', '+15 п. п.']
+  ]);
+  assert.match(await cell('usage-summary'), /4 \(20%\).*7 \(35%\).*\+15 п\. п\./);
+  assert.equal(await evaluate(`(() => {
+    const [title, a, b, delta] = [...document.querySelector('#usage-rows').rows[1].cells]
+      .map(cell => cell.getBoundingClientRect());
+    return title.bottom <= a.top && a.right <= b.left && b.right <= delta.left && delta.right <= innerWidth;
+  })()`), true);
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  for (const [index, file] of usageFiles.entries()) assert.deepEqual(readFileSync(file), savedUsage[index]);
+
+  await evaluate("document.getElementById('close-comparison').click()");
 
   const configured = resolve(__dirname, '../recorder/example-session-v3.json');
   const capsBytes = readFileSync(configured);
@@ -411,7 +460,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T36, T38, T40, T42 and T46: import, comparison, map, holds, Alt Modifier, mobile width and local-only processing passed.');
+    console.log('T36, T38, T40, T42, T44 and T46: import, comparison, map, holds, chords, Alt Modifier, mobile width and local-only processing passed.');
   } finally {
     cdp?.close();
     child.kill();

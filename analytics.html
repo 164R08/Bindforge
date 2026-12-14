@@ -184,6 +184,7 @@
       <div class="map-selection" role="status">
         <p id="map-details"></p>
         <div id="map-holds"></div>
+        <p id="usage-summary"></p>
       </div>
       <div class="map-devices">
         <div class="map-scroll" role="region" aria-label="Клавиатура без цифрового блока" tabindex="0">
@@ -194,6 +195,21 @@
           <div id="map-mouse" class="map-mouse"></div>
         </div>
       </div>
+      <section class="usage" aria-labelledby="usage-title">
+        <h4 id="usage-title"></h4>
+        <p class="detail" id="usage-note"></p>
+        <p id="usage-empty" class="muted" hidden></p>
+        <table id="usage-table" class="comparison-table" aria-labelledby="usage-title" aria-describedby="usage-note" hidden>
+          <thead><tr>
+            <th scope="col">Вариант</th>
+            <th scope="col" id="usage-first"></th>
+            <th scope="col" id="usage-second" hidden>Вторая</th>
+            <th scope="col" id="usage-delta" hidden>Разница долей</th>
+          </tr></thead>
+          <tbody id="usage-rows"></tbody>
+        </table>
+        <button id="usage-more" class="more" type="button" hidden>Показать ещё</button>
+      </section>
       <p class="map-hint muted">Остальные коды и сочетания доступны в таблицах. <a href="#holds">К таблице удержаний</a></p>
     </section>
   </main>

@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const {maxBytes, readSession, compareSessions, keyLabel} = RecorderAnalytics;
+  const {maxBytes, readSession, compareSessions, keyLabel, keyUsage} = RecorderAnalytics;
   const {meanDifference, meanTenths, sortedHolds} = RecorderAnalytics;
   const element = id => document.getElementById(id);
   const number = new Intl.NumberFormat('ru-RU');
@@ -18,7 +18,11 @@
   const openComparison = element('open-comparison');
   const rankings = new Map();
   const renderMap = AnalyticsMap.mount(element('activity-map'), {
-    keyLabel, count: number.format, rate, signedRate, showHolds
+    keyLabel, count: number.format, rate, signedRate,
+    onSelect(id) {
+      showHolds(id);
+      showUsage(id);
+    }
   });
 
   function duration(ms) {
@@ -78,6 +82,71 @@
       panel.appendChild(document.createElement('p')).textContent =
         'Разница средних — ' + milliseconds(meanDifference(a, b), true);
     }
+  }
+
+  function percent(value) {
+    return value === null ? '—' : decimal(value, false, true) + '%';
+  }
+
+  function points(value) {
+    return value === null ? '—' : decimal(value, true, true) + ' п. п.';
+  }
+
+  function usageHeader(id, {modifier, summary}, comparing) {
+    const total = (count, share) => modifier ? number.format(count)
+      : number.format(count) + (share === null ? ' (доля недоступна)' : ` (${percent(share)})`);
+    const left = total(summary.left, summary.firstShare);
+    const right = total(summary.right, summary.secondShare);
+    const change = comparing && !modifier && summary.delta !== null ? ' · Разница долей — ' + points(summary.delta) : '';
+    element('usage-summary').textContent = summary.label + ' · ' +
+      (comparing ? `Первая — ${left} · Вторая — ${right}` : left) + change;
+    element('usage-title').textContent = keyLabel(id) + (modifier ? ' · Участие в сочетаниях' : ' · Варианты нажатия');
+    const note = modifier
+      ? 'Доля от всех участий этого модификатора. За одно удержание возможно несколько сочетаний.'
+      : 'Доля от всех нажатий выбранной клавиши или кнопки.';
+    element('usage-note').textContent = note + (comparing
+      ? ' Разница — вторая доля минус первая, в процентных пунктах. Прочерк означает, что доля или разница недоступна.' : '');
+    element('usage-empty').textContent = modifier ? 'Сочетаний с этим модификатором нет.' : 'Нажатий нет.';
+  }
+
+  function showUsage(id) {
+    const comparing = !!second.session;
+    const usage = keyUsage(id, first.session.data, second.session?.data);
+    const {mixed, modifier, rows} = usage;
+    if (mixed) {
+      const describe = part => part.summary.label + ' — ' + number.format(part.summary.left);
+      element('usage-summary').textContent = 'Первая · ' + describe(usage.left) + ' / Вторая · ' + describe(usage.right);
+      element('usage-title').textContent = keyLabel(id) + ' · Разные роли';
+      element('usage-note').textContent = 'Для модификатора показана доля участий, для основной кнопки — доля нажатий. Разница долей не рассчитывается.';
+      element('usage-empty').textContent = 'Нет вариантов для отображения.';
+    } else usageHeader(id, usage, comparing);
+    const heading = part => part.modifier ? 'участия' : 'нажатия';
+    element('usage-first').textContent = mixed ? 'Первая · ' + heading(usage.left) :
+      comparing ? 'Первая' : modifier ? 'Участия и доля' : 'Нажатия и доля';
+    element('usage-second').textContent = mixed ? 'Вторая · ' + heading(usage.right) : 'Вторая';
+    element('usage-second').hidden = !comparing;
+    element('usage-delta').hidden = !comparing || !!mixed;
+    renderRanking('usage', rows, (row, data) => {
+      const title = row.appendChild(document.createElement('th'));
+      title.scope = 'row';
+      title.textContent = data.label;
+      function addValue(count, share) {
+        const cell = row.insertCell();
+        if (count === null) {
+          cell.textContent = '—';
+          return;
+        }
+        cell.textContent = number.format(count);
+        const detail = cell.appendChild(document.createElement('span'));
+        detail.className = 'detail';
+        detail.textContent = percent(share);
+      }
+      addValue(data.left, data.firstShare);
+      if (comparing) {
+        addValue(data.right, data.secondShare);
+        if (!mixed) row.insertCell().textContent = points(data.delta);
+      }
+    });
   }
 
   function holdCells(row, {label, first: a, second: b}) {
@@ -276,7 +345,7 @@
   first.input.addEventListener('change', () => importSession(first));
   second.input.addEventListener('change', () => importSession(second));
   element('hold-controls').addEventListener('change', renderHolds);
-  for (const kind of ['keys', 'chords', 'compare-keys', 'compare-chords', 'holds']) {
+  for (const kind of ['keys', 'chords', 'compare-keys', 'compare-chords', 'holds', 'usage']) {
     element(`${kind}-more`).addEventListener('click', () => appendRows(kind));
   }
   element('close-comparison').addEventListener('click', () => {

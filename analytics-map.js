@@ -54,7 +54,7 @@ const AnalyticsMap = (() => {
     }]));
   }
 
-  function mount(panel, {keyLabel, count, rate, signedRate, showHolds}) {
+  function mount(panel, {keyLabel, count, rate, signedRate, onSelect}) {
     const keyboard = panel.querySelector('#map-keyboard');
     const mousePanel = panel.querySelector('#map-mouse');
     const details = panel.querySelector('#map-details');
@@ -82,7 +82,7 @@ const AnalyticsMap = (() => {
       selected = id;
       buttons.get(id).button.setAttribute('aria-pressed', 'true');
       details.textContent = selectionText(id, currentReadings.get(id));
-      showHolds(id);
+      onSelect(id);
     }
 
     function addKey(parent, {id, width = 1, caption}) {

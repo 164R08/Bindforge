@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
-const {maxBytes, readSession, compareSessions} = require('../recorder-analytics.js');
+const {maxBytes, readSession, compareSessions, keyUsage} = require('../recorder-analytics.js');
 const {meanTenths, meanDifference, sortedHolds} = require('../recorder-analytics.js');
 const {mapReadings} = require('../analytics-map.js');
 
@@ -216,6 +216,63 @@ test('T45: legacy Caps Lock presses retain their role in either comparison order
     assert.equal(result.chords.length, 2);
     assert.deepEqual(result.keys.find(row => row.id === 'key.3A').firstCount, a === ordinary ? 2 : 1);
   }
+});
+
+test('T43: both versions count Q once and assign the full share to left Alt + Q', () => {
+  for (const file of [v1, v2]) {
+    const data = readSession(file);
+    const usage = keyUsage('key.10', data);
+    assert.deepEqual(usage.rows.map(r => [r.label, r.left, r.firstShare]), [
+      ['Без модификаторов', 0n, 0n], ['Левый Alt + Q', 1n, 1000n]
+    ]);
+    assert.equal(usage.summary.firstShare, 1000n);
+    assert.equal(keyUsage('key.E0.38', data).rows.length, 0);
+    assert.equal(data.totalDowns, 2n);
+  }
+});
+
+test('T43: a multi-modifier chord consumes only one main press', () => {
+  const data = measuredSession(v2, 60000, [key('key.10', 100), key('key.38'), key('key.1D')], [
+    {physicalId: 'key.10', modifiers: ['key.38'], count: 20},
+    {physicalId: 'key.10', modifiers: ['key.1D'], count: 7},
+    {physicalId: 'key.10', modifiers: ['key.1D', 'key.38'], count: 3}
+  ]);
+  const {summary, rows} = keyUsage('key.10', data);
+  assert.equal(summary.left, 30n);
+  assert.deepEqual(rows.map(r => [r.left, r.firstShare]), [[70n, 700n], [20n, 200n], [7n, 70n], [3n, 30n]]);
+  assert.equal(keyUsage('key.38', data).summary.left, 23n);
+  assert.equal(keyUsage('key.1D', data).summary.left, 10n);
+});
+
+test('T43: modifier shares use participations across mouse and keyboard, preserving sides', () => {
+  const data = measuredSession(v1, 60000, [key('mouse.button1', 4), key('key.10', 3), key('key.38'), key('key.E0.38')], [
+    {physicalId: 'mouse.button1', modifiers: ['key.38'], count: 2},
+    {physicalId: 'mouse.button1', modifiers: ['key.E0.38'], count: 1},
+    {physicalId: 'key.10', modifiers: ['key.38'], count: 3}
+  ]);
+  const alt = keyUsage('key.38', data);
+  assert.equal(data.keys.find(k => k.id === 'key.38').count, 1);
+  assert.equal(alt.summary.left, 5n);
+  assert.deepEqual(alt.rows.map(r => [r.label, r.firstShare]), [['Левый Alt + Q', 600n], ['Левый Alt + ЛКМ', 400n]]);
+  assert.equal(keyUsage('key.E0.38', data).summary.left, 1n);
+  assert.deepEqual(keyUsage('mouse.button1', data).rows.map(r => r.firstShare), [250n, 500n, 250n]);
+});
+
+test('T43: comparison handles missing chords, missing keys and unrounded percentages', () => {
+  const sample = (file, n, count) => measuredSession(file, 60000, [key('key.10', n), key('key.38')],
+    count ? [{physicalId: 'key.10', modifiers: ['key.38'], count}] : []);
+  const a = sample(v1, 10, 2);
+  const b = sample(v2, 20, 7);
+  assert.deepEqual(keyUsage('key.10', a, b).rows.map(r => r.delta), [-150n, 150n]);
+  assert.equal(keyUsage('key.10', b, a).summary.delta, -150n);
+  assert.equal(keyUsage('key.10', sample(v1, 3, 1), sample(v2, 3, 2)).summary.delta, 333n);
+  const plain = sample(v1, 10, 0);
+  assert.equal(keyUsage('key.10', plain, b).rows[1].firstShare, 0n);
+  assert.equal(keyUsage('key.38', plain, b).rows[0].firstShare, null);
+  const empty = measuredSession(v2, 0, []);
+  const missing = keyUsage('key.10', a, empty);
+  assert.ok(missing.rows.every(r => r.secondShare === null && r.delta === null));
+  assert.equal(keyUsage('key.10', empty).summary.firstShare, null);
 });
 
 test('T41: both example versions preserve completed keyboard holds', () => {
