@@ -142,6 +142,18 @@ tbody tr:last-child td { border-bottom: 0; }
 #map-holds { margin-top: 6px; font-size: .925rem; color: #c1ceda; }
 #map-holds strong { color: #a4d6d3; }
 #map-holds p + p { margin-top: 4px; }
+#session-alt, .session-alt { margin-block: 6px; }
+#map-alt { margin-top: 8px; color: #f9dfa8; overflow-wrap: anywhere; }
+#map-extra { margin-top: 6px; }
+.map-key[data-alt]::before {
+  content: "◆";
+  position: absolute;
+  top: 0;
+  left: 3px;
+  color: #ffd584;
+  font-size: .65rem;
+  line-height: 1;
+}
 #hold-controls { max-width: 100%; }
 #hold-controls select { max-width: 100%; padding-inline: 8px; font-size: .9rem; }
 .hold-scroll { overflow-x: auto; }

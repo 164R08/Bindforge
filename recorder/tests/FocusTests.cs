@@ -46,7 +46,7 @@ namespace Bindforge
         public static bool Decode(IntPtr data,uint size,Session s,long ms)
         {
             int n=System.Runtime.InteropServices.Marshal.ReadInt32(data);
-            s.Button(new IntPtr(7),Math.Abs(n)==1 ? "key.10" : "key.2C",n>0,ms); return true;
+            s.Button(new IntPtr(7),Math.Abs(n)==1 ? "key.10" : Math.Abs(n)==3 ? "key.3A" : "key.2C",n>0,ms); return true;
         }
     }
     internal static class FocusTests
@@ -202,6 +202,20 @@ namespace Bindforge
         }
         static int Main()
         {
+            Native.Reset();
+            using(var c=new Capture(Native.Window,"selected dota2.exe",()=>Native.Now,"key.3A"))
+            {
+                Ready(c); Raw(c,3); Seal(c);
+                Raw(c,1); Native.Front=Native.Foreign; Native.Deliver(Native.Foreground,Native.Foreign);
+                Check(c.State=="Paused" && !Native.Registered,"loss during modifier");
+                Ready(c); Raw(c,1); Raw(c,-1);
+                Raw(c,3); Raw(c,1); Raw(c,-1); Raw(c,-3); Seal(c);
+                var result=c.Finish();
+                Check(result.altModifierPhysicalId=="key.3A" && result.keys.Single(k=>k.physicalId=="key.3A").interruptedHolds==1
+                    && result.keys.Single(k=>k.physicalId=="key.10").downs==2 && result.chords.Single().count==1
+                    && result.chords.Single().modifiers.Single()=="key.3A","discard tail, clear held state, retain configuration");
+                Console.WriteLine("PASS Alt Modifier focus loss and Resume");
+            }
             InitialForeground();
             ActivationTimeouts();
             Console.WriteLine("PASS Start and Resume from Recorder foreground, Shift gate and game focus loss");

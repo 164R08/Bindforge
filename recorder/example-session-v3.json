@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 3,
+  "recorderVersion": "0.1.3",
+  "gameId": "dota2",
+  "sessionId": "00000000-0000-4000-8000-000000000001",
+  "startedUtc": "2026-12-09T12:00:00.0000000Z",
+  "endedUtc": "2026-12-09T12:00:00.5000000Z",
+  "altModifierPhysicalId": "key.3A",
+  "layoutRevision": null,
+  "keyMapVersion": "win32-set1-v1",
+  "elapsedMs": 500,
+  "activeMs": 440,
+  "focusGaps": [
+    {
+      "startOffsetMs": 0,
+      "endOffsetMs": 10,
+      "reason": "paused"
+    },
+    {
+      "startOffsetMs": 450,
+      "endOffsetMs": 480,
+      "reason": "unknown"
+    },
+    {
+      "startOffsetMs": 480,
+      "endOffsetMs": 500,
+      "reason": "focusLost"
+    }
+  ],
+  "keys": [
+    {
+      "physicalId": "key.10",
+      "downs": 1,
+      "completedHolds": 1,
+      "totalHoldMs": 120,
+      "interruptedHolds": 0
+    },
+    {
+      "physicalId": "key.3A",
+      "downs": 1,
+      "completedHolds": 1,
+      "totalHoldMs": 140,
+      "interruptedHolds": 0
+    }
+  ],
+  "chords": [
+    {
+      "physicalId": "key.10",
+      "modifiers": [
+        "key.3A"
+      ],
+      "count": 1
+    }
+  ],
+  "wheel": [
+    0,
+    120,
+    0,
+    0
+  ],
+  "quality": {
+    "status": "partial",
+    "failureCode": null,
+    "lastCheckpointOffsetMs": 500,
+    "unmatchedUp": 0,
+    "unknownCode": 0,
+    "overrun": 0,
+    "focusUncertain": 1,
+    "crashRecovered": false,
+    "chatMayBeIncluded": true,
+    "layoutChangedOrUnknown": true
+  }
+}

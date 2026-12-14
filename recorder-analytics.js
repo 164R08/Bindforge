@@ -158,16 +158,20 @@ const RecorderAnalytics = (() => {
     return [physicalId, ...modifiers].join('|');
   }
 
-  function validateChords(chords, remainingDowns) {
+  function isModifier(id, alt) {
+    return Object.hasOwn(modifiers, id) || id === alt;
+  }
+
+  function validateChords(chords, remainingDowns, alt) {
     const ids = new Set();
     for (const [index, chord] of chords.entries()) {
       const path = `chords[${index}]`;
       requireFields(chord, 'physicalId modifiers count', path);
       const {physicalId, modifiers: held, count} = chord;
       const remaining = remainingDowns.get(physicalId);
-      if (remaining === undefined || Object.hasOwn(modifiers, physicalId) ||
+      if (remaining === undefined || isModifier(physicalId, alt) ||
           !uint(count) || count === 0 || count > remaining || !Array.isArray(held) || held.length === 0 ||
-          held.some((id, i) => !remainingDowns.has(id) || !Object.hasOwn(modifiers, id) ||
+          held.some((id, i) => !remainingDowns.has(id) || !isModifier(id, alt) ||
             (i > 0 && held[i - 1] >= id))) {
         invalid(`Некорректное сочетание ${path}.`);
       }
@@ -218,7 +222,7 @@ const RecorderAnalytics = (() => {
     const rateTenths = perMinute(totalDowns, BigInt(activeMs));
     return {
       activeMs, totalDowns, rateTenths, gapMs, gapCount: focusGaps.length,
-      quality, endedUtc, interrupted,
+      quality, endedUtc, interrupted, altModifierPhysicalId: session.altModifierPhysicalId,
       holds: new Map(session.keys.map(({physicalId, completedHolds, interruptedHolds, totalHoldMs}) =>
         [physicalId, {completedHolds, interruptedHolds, totalHoldMs}])),
       keys: ranked(session.keys.map(({physicalId, downs}) => ({
@@ -324,10 +328,15 @@ const RecorderAnalytics = (() => {
     }
     const version = session?.schemaVersion;
     if (!uint(version) || Array.isArray(session)) invalid('Отсутствует целая версия schemaVersion.');
-    const supported = version === 1 || version === 2;
+    const supported = version === 1 || version === 2 || version === 3;
     checkTokens(text, supported);
-    if (!supported) throw new Error('Версия файла Recorder не поддерживается. Поддерживаются JSON v1 и v2.');
-    requireFields(session, rootFields, 'сессии');
+    if (!supported) throw new Error('Версия файла Recorder не поддерживается. Поддерживаются JSON v1, v2 и v3.');
+    requireFields(session, version === 3 ? rootFields + ' altModifierPhysicalId' : rootFields, 'сессии');
+    const alt = session.altModifierPhysicalId;
+    if (version === 3 && alt !== null && (!isPhysicalId(alt) ||
+        (alt.startsWith('key.') && !/\.(?!00)[0-7][0-9A-F]$/.test(alt)))) {
+      invalid('Некорректный физический код Alt Modifier.');
+    }
     if (typeof session.recorderVersion !== 'string' || !session.recorderVersion.trim() ||
         session.gameId !== 'dota2' || typeof session.sessionId !== 'string' ||
         !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![\s\S])/i.test(session.sessionId) ||
@@ -340,7 +349,7 @@ const RecorderAnalytics = (() => {
     }
     const gapMs = validateGaps(session);
     const {remainingDowns, totalDowns, interrupted} = validateKeys(session.keys, version);
-    validateChords(session.chords, remainingDowns);
+    validateChords(session.chords, remainingDowns, alt);
     validateQuality(session, interrupted);
     return summarize(session, gapMs, totalDowns, interrupted);
   }

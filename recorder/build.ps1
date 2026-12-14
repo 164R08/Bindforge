@@ -1,7 +1,9 @@
+param([switch]$Versioned)
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'The Windows x64 .NET Framework C# compiler is required.' }
 $bin = Join-Path $PSScriptRoot 'bin'
+if ($Versioned) { $bin = Join-Path $bin '0.1.3' }
 [void][System.IO.Directory]::CreateDirectory($bin)
 $common = @('/nologo', '/platform:x64', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Web.Extensions.dll',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Runtime.Serialization.dll')

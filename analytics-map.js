@@ -32,7 +32,7 @@ const AnalyticsMap = (() => {
     .map(position => position.id)
     .filter(Boolean);
 
-  function mapReadings(rows, comparison = null) {
+  function mapReadings(rows, comparison = null, visible = positions) {
     const byId = new Map(rows.map(row => [row.id, row]));
     const zero = comparison ? {
       firstCount: 0, secondCount: 0,
@@ -40,7 +40,7 @@ const AnalyticsMap = (() => {
       delta: comparison.first && comparison.second ? 0n : null
     } : {count: 0};
     let maximum = 0n;
-    const values = positions.map(id => {
+    const values = Array.from(visible, id => {
       const reading = byId.get(id) ?? zero;
       const value = comparison ? reading.delta : BigInt(reading.count);
       const magnitude = value === null ? 0n : value < 0n ? -value : value;
@@ -117,20 +117,42 @@ const AnalyticsMap = (() => {
     }
     for (const position of mouse) addKey(mousePanel, position);
 
-    return (parent, rows, comparison = null) => {
+    return (parent, rows, comparison = null, firstAlt = null, secondAlt = null) => {
       comparing = comparison !== null;
-      currentReadings = mapReadings(rows, comparison);
       panel.dataset.mode = comparing ? 'comparison' : 'single';
       const available = !comparing || (comparison.first && comparison.second);
       unavailable.hidden = available;
       legend.hidden = !available;
       tableLink.href = comparing ? '#compare-keys-title' : '#keys-title';
+      const altNote = panel.querySelector('#map-alt');
+      const roles = new Map();
+      if (firstAlt) roles.set(firstAlt, comparing ? 'первая сессия' : '');
+      if (secondAlt) roles.set(secondAlt, secondAlt === firstAlt ? 'обе сессии' : 'вторая сессия');
+      const extra = panel.querySelector('#map-extra');
+      for (const [id, {button}] of buttons) {
+        if (button.parentElement === extra && !roles.has(id)) {
+          if (selected === id) selected = null;
+          button.remove();
+          buttons.delete(id);
+        }
+      }
+      for (const id of roles.keys()) {
+        if (!buttons.has(id)) addKey(extra, {id, width: 3});
+      }
+      extra.hidden = !extra.childElementCount;
+      currentReadings = mapReadings(rows, comparison, buttons.keys());
+      altNote.hidden = roles.size === 0;
+      altNote.textContent = !roles.size ? '' : 'Alt Modifier · ' + Array.from(roles, ([id, role]) =>
+        '◆ ' + keyLabel(id) + (role ? ' (' + role + ')' : '')).join(' · ');
       for (const [id, {button, marker}] of buttons) {
         const reading = currentReadings.get(id);
         button.dataset.level = reading.level;
         button.dataset.direction = reading.direction;
         marker.textContent = comparing && reading.level > 0 ? (reading.direction === 'decrease' ? '−' : '+') : '';
-        button.setAttribute('aria-label', selectionText(id, reading));
+        if (roles.has(id)) button.dataset.alt = roles.get(id);
+        else delete button.dataset.alt;
+        const role = roles.has(id) ? ' · Alt Modifier ' + roles.get(id) : '';
+        button.setAttribute('aria-label', selectionText(id, reading) + role);
       }
       if (panel.parentElement !== parent) parent.appendChild(panel);
       panel.hidden = false;

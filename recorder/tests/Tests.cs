@@ -17,14 +17,15 @@ namespace Bindforge
         static void Run(string name,Action test) { test(); Console.WriteLine("PASS "+name); passed++; }
         static KeyTotal K(Snapshot s,string key) {return s.keys.Single(k=>k.physicalId==key);}
         static Session Active() {var s=new Session(); s.SetGap(10,null); return s;}
-        static Snapshot Example()
+        static Snapshot Example(string alt=null)
         {
-            var s=Active();
-            s.Button(keyboard,"key.38",true,20);
+            var s=new Session(alt);
+            s.SetGap(10,null);
+            s.Button(keyboard,alt ?? "key.38",true,20);
             s.Button(keyboard,"key.10",true,30);
             s.Button(keyboard,"key.10",true,80);
             s.Button(keyboard,"key.10",false,150);
-            s.Button(keyboard,"key.38",false,160);
+            s.Button(keyboard,alt ?? "key.38",false,160);
             s.Wheel(false,-120);
             s=new Session(s.Take(450,false),"unknown");
             s.Quality.focusUncertain++;
@@ -130,6 +131,14 @@ namespace Bindforge
                 Assert(!Native.Decode(p,40,s,70) && s.Quality.overrun==1,"overrun");
                 Marshal.WriteInt16(p,24,0);
                 Assert(!Native.Decode(p,40,s,71) && s.Quality.unknownCode==1,"unknown");
+                var custom=new Session("key.3A");
+                custom.SetGap(1,null);
+                Marshal.WriteInt16(p,24,0x3A); Marshal.WriteInt16(p,26,0);
+                Assert(Native.Decode(p,40,custom,10),"physical Caps Lock");
+                Marshal.WriteInt32(p,0,0); Marshal.WriteInt16(p,28,1);
+                Assert(Native.Decode(p,48,custom,20),"mouse under Caps Lock");
+                var combo=custom.Take(30,false).chords.Single();
+                Assert(combo.physicalId=="mouse.button1" && combo.modifiers.Single()=="key.3A","Caps Lock packet chord");
             }
             finally {Marshal.FreeHGlobal(p);}
         }
@@ -177,7 +186,8 @@ namespace Bindforge
         {
             var snapshot=Example();
             var obj=(Dictionary<string,object>)Store.Json.DeserializeObject(Store.Serialize(snapshot));
-            Fields(obj,"schemaVersion recorderVersion gameId sessionId startedUtc endedUtc layoutRevision keyMapVersion elapsedMs activeMs focusGaps keys chords wheel quality");
+            Fields(obj,"schemaVersion recorderVersion gameId sessionId startedUtc endedUtc layoutRevision keyMapVersion altModifierPhysicalId elapsedMs activeMs focusGaps keys chords wheel quality");
+            Assert(snapshot.schemaVersion==3 && snapshot.recorderVersion=="0.1.3" && obj["altModifierPhysicalId"]==null,"default mode");
             Fields(obj["quality"],"status failureCode lastCheckpointOffsetMs unmatchedUp unknownCode overrun focusUncertain crashRecovered chatMayBeIncluded layoutChangedOrUnknown");
             foreach(var k in (object[])obj["keys"]) Fields(k,"physicalId downs completedHolds totalHoldMs interruptedHolds");
             foreach(var c in (object[])obj["chords"]) Fields(c,"physicalId modifiers count");
@@ -195,7 +205,7 @@ namespace Bindforge
                 legacy.recorderVersion=version;
                 legacy.endedUtc=null;
                 string path=Path.Combine(dir,legacy.sessionId);
-                var raw=Store.Json.Serialize(legacy);
+                var raw=Store.Serialize(legacy);
                 using(var store=new Store(dir))
                 {
                     File.WriteAllText(path+".pending",raw.Replace("\"downs\":1","\"downs\":1,\"downs\":1"));
@@ -206,8 +216,77 @@ namespace Bindforge
                         "read legacy checkpoint "+version+" ("+(recovered==null ? "missing" : K(recovered,"key.10").repeatMakes.ToString())+")");
                     store.KeepRecovered(recovered);
                     var final=File.ReadAllText(path+".json");
-                    Assert(final.Contains("\"schemaVersion\":1") && final.Contains("\"repeatMakes\":1"),"keep legacy format");
+                    Assert(final.Contains("\"schemaVersion\":1") && final.Contains("\"repeatMakes\":1") && !final.Contains("altModifierPhysicalId"),"keep legacy format");
                     Assert(store.Recover(legacy.sessionId)==null && File.ReadAllText(path+".json")==final,"preserve legacy final");
+                    File.Delete(path+".json");
+                }
+            }
+        }
+        static void AltModifiers()
+        {
+            foreach(string alt in new[]{"key.3A","key.39","key.38","key.E0.38","mouse.button4","mouse.button5"})
+            {
+                var s=new Session(alt);
+                s.SetGap(1,null);
+                s.Button(keyboard,alt,true,2);
+                for(int i=0;i<8;i++)
+                {
+                    var target=i<5 ? "key.10" : "mouse.button1";
+                    s.Button(second,target,true,10+i*3);
+                    s.Button(second,target,true,11+i*3);
+                    s.Button(second,target,false,12+i*3);
+                }
+                s.Button(keyboard,alt,false,40);
+                var snap=s.Take(50,true);
+                Assert(Store.Valid(snap,snap.sessionId) && snap.altModifierPhysicalId==alt && K(snap,alt).downs==1
+                    && K(snap,alt).totalHoldMs==38 && snap.chords.Length==2
+                    && snap.chords.All(c=>c.modifiers.Single()==alt)
+                    && snap.chords.Single(c=>c.physicalId=="key.10").count==5
+                    && snap.chords.Single(c=>c.physicalId=="mouse.button1").count==3,"custom modifier "+alt);
+            }
+            var plain=Active();
+            plain.Button(keyboard,"key.3A",true,20);
+            plain.Button(keyboard,"key.10",true,21);
+            Assert(plain.Take(22,false).chords.Length==0,"default Caps Lock is ordinary");
+            var mixed=new Session("key.3A");
+            mixed.SetGap(1,null);
+            mixed.Button(keyboard,"key.10",true,2);
+            mixed.Button(keyboard,"key.3A",true,3);
+            mixed.Button(keyboard,"key.10",false,4);
+            mixed.Button(keyboard,"key.1D",true,5);
+            mixed.Button(keyboard,"key.38",true,6);
+            mixed.Button(keyboard,"key.10",true,7);
+            var chord=mixed.Take(8,false).chords.Single();
+            Assert(chord.count==1 && chord.modifiers.SequenceEqual(new[]{"key.1D","key.38","key.3A"}),"physical Alt distinct and no retroactive chord");
+        }
+        static void VersionedFiles(string dir)
+        {
+            using(var store=new Store(dir))
+            {
+                foreach(int version in new[]{2,3})
+                {
+                    var s=Example(version==3 ? "key.3A" : null);
+                    s.schemaVersion=version;
+                    if(version==2) s.recorderVersion="0.1.2";
+                    s.endedUtc=null;
+                    var path=Path.Combine(dir,s.sessionId);
+                    store.Save(s,false);
+                    var json=File.ReadAllText(path+".pending");
+                    Assert(!json.Contains("repeatMakes") && json.Contains("altModifierPhysicalId")== (version==3),"schema fields");
+                    if(version==3)
+                    {
+                        foreach(string invalid in new[]{ "mouse.button6", "key.00", "key.80", "key.10", "key.39" })
+                        {
+                            File.WriteAllText(path+".pending",json.Replace("\"altModifierPhysicalId\":\"key.3A\"",
+                                "\"altModifierPhysicalId\":\""+invalid+"\""));
+                            Assert(store.Recover(s.sessionId)==null,"reject inconsistent modifier "+invalid);
+                        }
+                        File.WriteAllText(path+".pending",json);
+                    }
+                    var recovered=store.Recover(s.sessionId);
+                    Assert(recovered!=null && recovered.schemaVersion==version && recovered.altModifierPhysicalId==s.altModifierPhysicalId,"checkpoint mode");
+                    store.KeepRecovered(recovered);
+                    Assert(File.ReadAllText(path+".json").Contains("altModifierPhysicalId")== (version==3),"recovery keeps version");
                     File.Delete(path+".json");
                 }
             }
@@ -230,7 +309,8 @@ namespace Bindforge
             {
                 var id=store.Unfinished().Single();
                 var s=store.Recover(id);
-                Assert(s.elapsedMs==40 && s.endedUtc==null && K(s,"key.10").interruptedHolds==1,"crash prefix");
+                Assert(s.elapsedMs==40 && s.endedUtc==null && K(s,"key.10").interruptedHolds==1
+                    && s.altModifierPhysicalId=="mouse.button4" && s.chords.Single().modifiers.Single()=="mouse.button4","crash prefix");
                 store.KeepRecovered(s);
                 Assert(store.Unfinished().Length==0,"recovery idle");
             }
@@ -262,6 +342,9 @@ namespace Bindforge
             {
                 var hwnd=form.Handle;
                 Assert(hwnd!=IntPtr.Zero && form.Text.EndsWith("Stopped"),"stopped window");
+                var picker=form.Controls[0].Controls.OfType<ComboBox>().Single();
+                Assert(picker.Enabled && picker.SelectedIndex==0 && picker.Items.Count==387
+                    && picker.Items.Cast<object>().Any(item=>item.ToString().Contains("Caps Lock")),"modifier picker");
                 var buttons=form.Controls[0].Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().ToArray();
                 Assert(buttons.Length==4 && buttons.All(b=>!b.Enabled),"start requires target and consent");
                 Assert(!Directory.Exists(Path.Combine(dir,"unused")),"no startup capture files");
@@ -278,18 +361,21 @@ namespace Bindforge
             {
                 using(var store=new Store(args[1]))
                 {
-                    var s=Active(); s.Button(keyboard,"key.10",true,25);
+                    var s=new Session("mouse.button4"); s.SetGap(10,null);
+                    s.Button(second,"mouse.button4",true,20); s.Button(keyboard,"key.10",true,25);
                     store.Save(s.Take(40,false),false);
                     File.WriteAllText(Path.Combine(args[1],s.Id+".tmp"),"{");
                     Console.WriteLine("READY"); Console.Out.Flush(); Thread.Sleep(15000);
                 }
                 return 0;
             }
-            if(args.Length==1 && args[0]=="--example") {Console.WriteLine(Store.Serialize(Example())); return 0;}
+            if(args.Length==1 && args[0]=="--example") {Console.WriteLine(Store.Serialize(Example("key.3A"))); return 0;}
             string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"bindforge-test-"+Guid.NewGuid())).FullName;
             try
             {
                 Run("reference counts",Counts);
+                Run("Alt Modifier, physical sides, mouse and repeats",AltModifiers);
+                Run("v2 and v3 recovery, strict modifier field",()=>VersionedFiles(dir));
                 Run("modifiers, order, repeats and hold sums",Chords);
                 Run("pause, gaps and two keyboards",Gaps);
                 Run("discard unconfirmed suffix, stale and wrapped message time",Prefix);

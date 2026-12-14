@@ -35,7 +35,15 @@ namespace Bindforge
             { throw new NotSupportedException(); }
         }
         internal static string Serialize(Snapshot s)
-        { return (s.schemaVersion==1 ? Json : CurrentJson).Serialize(s); }
+        {
+            if (s.schemaVersion==3) return CurrentJson.Serialize(s);
+            // Legacy checkpoints must retain their exact field set, even when the new setting is null.
+            return (s.schemaVersion==1 ? Json : CurrentJson).Serialize(new {
+                s.schemaVersion, s.recorderVersion, s.gameId, s.sessionId, s.startedUtc, s.endedUtc,
+                s.layoutRevision, s.keyMapVersion, s.elapsedMs, s.activeMs, s.focusGaps, s.keys,
+                s.chords, s.wheel, s.quality
+            });
+        }
         static XmlElement ReadShape(string json)
         {
             var quotas=new XmlDictionaryReaderQuotas {MaxDepth=32,MaxStringContentLength=Limit,MaxArrayLength=Limit};
@@ -111,7 +119,9 @@ namespace Bindforge
         internal static bool Valid(Snapshot s,string id)
         {
             DateTime utc;
-            if (s==null || s.sessionId!=id || !IsId(id) || (s.schemaVersion!=1 && s.schemaVersion!=2) || s.gameId!="dota2"
+            if (s==null || s.sessionId!=id || !IsId(id) || s.schemaVersion<1 || s.schemaVersion>3 || s.gameId!="dota2"
+                || (s.altModifierPhysicalId!=null && (s.schemaVersion!=3 ||
+                    !Regex.IsMatch(s.altModifierPhysicalId,@"\A(key\.(E[01]\.)?(?!00)[0-7][0-9A-F]|mouse\.button[1-5])\z")))
                 || (s.schemaVersion==1 ? s.recorderVersion!="0.1.0" && s.recorderVersion!="0.1.1" :
                     String.IsNullOrEmpty(s.recorderVersion) || !Regex.IsMatch(s.recorderVersion,@"\A[0-9]+\.[0-9]+\.[0-9]+\z"))
                 || !DateTime.TryParseExact(s.startedUtc,"o",CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out utc) || utc.Kind!=DateTimeKind.Utc
@@ -140,7 +150,7 @@ namespace Bindforge
                 if (k==null || !Key(k.physicalId) || !ids.Add(k.physicalId) || k.downs<=0 || k.repeatMakes<0
                     || k.totalHoldMs<0 || k.interruptedHolds<0 || k.completedHolds<0 || k.downs-k.completedHolds!=k.interruptedHolds) return false;
             if (s.activeMs!=s.elapsedMs-inactive || !s.chords.All(c=>c!=null && ids.Contains(c.physicalId)
-                && c.count>0 && c.modifiers!=null && c.modifiers.Length>0 && c.modifiers.All(m=>ids.Contains(m) && Session.IsModifier(m))))
+                && c.count>0 && c.modifiers!=null && c.modifiers.Length>0 && c.modifiers.All(m=>ids.Contains(m) && Session.IsModifier(m,s.altModifierPhysicalId))))
                 return false;
             if (s.schemaVersion==1) return true;
             if (s.elapsedMs>MaxSafeInteger || s.wheel.Any(w=>w>MaxSafeInteger)
@@ -151,7 +161,7 @@ namespace Bindforge
             var combinations=new HashSet<string>(StringComparer.Ordinal);
             foreach (var c in s.chords)
             {
-                if (Session.IsModifier(c.physicalId) || !c.modifiers.SequenceEqual(c.modifiers.Distinct().OrderBy(m=>m,StringComparer.Ordinal))
+                if (Session.IsModifier(c.physicalId,s.altModifierPhysicalId) || !c.modifiers.SequenceEqual(c.modifiers.Distinct().OrderBy(m=>m,StringComparer.Ordinal))
                     || !combinations.Add(c.physicalId+":"+String.Join("+",c.modifiers)) || c.count>remaining[c.physicalId])
                     return false;
                 remaining[c.physicalId]-=c.count;

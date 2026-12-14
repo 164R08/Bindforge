@@ -19,7 +19,7 @@ namespace Bindforge
         int token;
         bool subscribed,sessionNotify,armSignalSeen,shiftReleased;
         Snapshot prefix,pending;
-        Session session=new Session();
+        Session session;
         internal string State {get; private set;}
         internal string Fault {get; private set;}
         internal string PauseCode {get; private set;}
@@ -34,8 +34,9 @@ namespace Bindforge
             if (!armSignalSeen) return "pressShift";
             return neutralSince<0 ? "releaseAll" : "neutral";
         }}
-        internal Capture(IntPtr handle,string path,Func<long> time=null)
+        internal Capture(IntPtr handle,string path,Func<long> time=null,string altModifier=null)
         {
+            session=new Session(altModifier);
             var clock=Stopwatch.StartNew();
             elapsed=time ?? (()=>clock.ElapsedMilliseconds);
             window=handle;

@@ -22,8 +22,9 @@ namespace Bindforge
     }
     public class Snapshot
     {
-        public int schemaVersion = 2;
-        public string recorderVersion = "0.1.2", gameId = "dota2", sessionId, startedUtc, endedUtc;
+        public int schemaVersion = 3;
+        public string recorderVersion = "0.1.3", gameId = "dota2", sessionId, startedUtc, endedUtc;
+        public string altModifierPhysicalId;
         public string layoutRevision = null, keyMapVersion = "win32-set1-v1";
         public long elapsedMs, activeMs;
         public Gap[] focusGaps;
@@ -36,6 +37,7 @@ namespace Bindforge
     internal sealed class Session
     {
         internal readonly string Id, Started;
+        readonly string altModifier;
         internal Quality Quality = new Quality();
         readonly Dictionary<string, KeyTotal> totals = new Dictionary<string, KeyTotal>();
         readonly Dictionary<string, Chord> chords = new Dictionary<string, Chord>();
@@ -44,12 +46,18 @@ namespace Bindforge
         readonly long[] wheel = new long[4];
         long boundary;
         string gap = "paused";
-        public Session() { Id = Guid.NewGuid().ToString("D"); Started = DateTime.UtcNow.ToString("o"); }
+        public Session(string altModifierPhysicalId=null)
+        {
+            Id = Guid.NewGuid().ToString("D");
+            Started = DateTime.UtcNow.ToString("o");
+            altModifier = altModifierPhysicalId;
+        }
         // A sealed prefix has already accounted for its outstanding holds as interrupted.
         public Session(Snapshot prefix, string missed)
         {
             Id = prefix.sessionId;
             Started = prefix.startedUtc;
+            altModifier = prefix.altModifierPhysicalId;
             Quality = prefix.quality.Copy();
             foreach (var k in prefix.keys) totals.Add(k.physicalId, k.Copy());
             foreach (var c in prefix.chords) chords.Add(ChordId(c.modifiers,c.physicalId),
@@ -62,7 +70,7 @@ namespace Bindforge
         static string ChordId(string[] mods,string key) { return String.Join("+", mods) + ":" + key; }
         static readonly HashSet<string> modifiers = new HashSet<string>(new[] {
             "key.2A","key.36","key.1D","key.E0.1D","key.38","key.E0.38","key.E0.5B","key.E0.5C" });
-        internal static bool IsModifier(string key) { return modifiers.Contains(key); }
+        internal static bool IsModifier(string key,string alt) { return modifiers.Contains(key) || (alt!=null && key==alt); }
         static void AddGap(List<Gap> list, long start, long end, string reason)
         {
             if (end <= start || reason == null) return;
@@ -96,9 +104,9 @@ namespace Bindforge
             if (!down) { Quality.unmatchedUp++; return; }
             if (!totals.ContainsKey(key)) totals.Add(key, new KeyTotal {physicalId=key});
             totals[key].downs++;
-            if (!modifiers.Contains(key))
+            if (!IsModifier(key,altModifier))
             {
-                var mods = held.Keys.Select(h=>h.Item2).Where(modifiers.Contains).Distinct()
+                var mods = held.Keys.Select(h=>h.Item2).Where(m=>IsModifier(m,altModifier)).Distinct()
                     .OrderBy(m=>m,StringComparer.Ordinal).ToArray();
                 if (mods.Length != 0)
                 {
@@ -125,6 +133,7 @@ namespace Bindforge
             if (final && activeMs>0 && quality.failureCode==null && quality.focusUncertain+quality.unknownCode+quality.unmatchedUp+quality.overrun == 0
                 && ks.Values.All(k=>k.interruptedHolds==0)) quality.status="complete";
             return new Snapshot {sessionId=Id,startedUtc=Started,endedUtc=final ? DateTime.UtcNow.ToString("o") : null,
+                altModifierPhysicalId=altModifier,
                 elapsedMs=ms,activeMs=activeMs,focusGaps=allGaps.ToArray(),
                 keys=ks.Values.OrderBy(k=>k.physicalId,StringComparer.Ordinal).ToArray(),
                 chords=chords.OrderBy(c=>c.Key,StringComparer.Ordinal).Select(c=>new Chord {

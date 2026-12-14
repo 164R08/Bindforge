@@ -8,6 +8,7 @@ const {mapReadings} = require('../analytics-map.js');
 
 const v1 = readFileSync(join(__dirname, 'fixtures/analytics/session-v1.json'));
 const v2 = readFileSync(join(__dirname, 'fixtures/analytics/session-v2.json'));
+const v3 = readFileSync(join(__dirname, '../recorder/example-session-v3.json'));
 const decode = session => readSession(Buffer.from(JSON.stringify(session)));
 const example = () => JSON.parse(v2);
 const key = (physicalId, downs = 1) => ({
@@ -88,7 +89,7 @@ test('T35: malformed JSON, UTF-8, unknown versions and size limit', () => {
   assert.throws(() => readSession(v2.subarray(0, -20)), /корректный объект JSON/);
   assert.throws(() => readSession(Buffer.from([0xc3, 0x28])), /UTF-8/);
   assert.throws(() => readSession(Buffer.alloc(maxBytes + 1)), /16 МиБ/);
-  assert.throws(() => decode({...example(), schemaVersion: 3}), /поддерживаются JSON v1 и v2/i);
+  assert.throws(() => decode({...example(), schemaVersion: 4}), /поддерживаются JSON v1, v2 и v3/i);
   assert.throws(() => decode({...example(), schemaVersion: '2'}), /целая версия/);
   const full = Buffer.alloc(maxBytes, ' ');
   v2.copy(full);
@@ -174,6 +175,48 @@ function measuredSession(file, activeMs, keys, chords = []) {
   session.quality.failureCode = activeMs === 0 ? 'NO_CONFIRMED_INPUT' : null;
   return decode(session);
 }
+
+test('T45: v3 accepts only a declared, physically selectable Alt Modifier', () => {
+  const data = JSON.parse(v3);
+  assert.throws(() => decode({...example(), schemaVersion: 3}));
+  assert.throws(() => decode({...example(), altModifierPhysicalId: null}));
+  for (const id of [null, 'key.00', 'key.80', 'key.E0.FF', 'mouse.button6', 'Caps Lock', false, {}, 'key.39']) {
+    assert.throws(() => decode({...data, altModifierPhysicalId: id}));
+  }
+  const noChords = {...data, chords: []};
+  for (const id of ['key.00', 'key.E0.00', 'key.80', 'key.E1.FF', 'mouse.button0', 'key.3A\n', 1]) {
+    assert.throws(() => decode({...noChords, altModifierPhysicalId: id}), /Alt Modifier/);
+  }
+  assert.equal(decode({...noChords, altModifierPhysicalId: null}).altModifierPhysicalId, null);
+  assert.equal(decode({...noChords, altModifierPhysicalId: 'mouse.button5'}).altModifierPhysicalId, 'mouse.button5');
+  assert.throws(() => decode({...example(), schemaVersion: 3, altModifierPhysicalId: 'key.10'}), /сочетание/);
+});
+
+test('T45: v3 keyboard and mouse modifiers preserve physical counts and hold statistics', () => {
+  for (const id of ['key.3A', 'key.39', 'key.38', 'key.E0.38', 'mouse.button4', 'mouse.button5']) {
+    const data = JSON.parse(v3);
+    data.altModifierPhysicalId = data.keys[1].physicalId = data.chords[0].modifiers[0] = id;
+    data.keys[0].downs = data.keys[0].completedHolds = data.chords[0].count = 5;
+    data.keys.push(key('mouse.button1', 3));
+    data.chords.push({physicalId: 'mouse.button1', modifiers: [id], count: 3});
+    const session = decode(data);
+    assert.equal(session.totalDowns, 9n);
+    assert.equal(session.holds.get(id).totalHoldMs, 140);
+    assert.deepEqual(session.chords.map(row => row.count), [5, 3]);
+  }
+});
+
+test('T45: legacy Caps Lock presses retain their role in either comparison order', () => {
+  const configured = readSession(v3);
+  const legacy = example();
+  legacy.keys.push(key('key.3A', 2));
+  const ordinary = decode(legacy);
+  for (const [a,b] of [[configured,ordinary], [ordinary,configured]]) {
+    const result = compareSessions(a, b);
+    assert.equal(result.chords.length, 2);
+    assert.deepEqual(result.keys.find(row => row.id === 'key.3A').firstCount, a === ordinary ? 2 : 1);
+  }
+});
 
 test('T41: both example versions preserve completed keyboard holds', () => {
   for (const file of [v1, v2]) {

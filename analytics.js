@@ -179,7 +179,12 @@
     row.insertCell().textContent = signedRate(delta);
   }
 
+  function altLabel({altModifierPhysicalId: alt}) {
+    return 'Alt Modifier · ' + (alt === undefined ? 'нет сведений в v1/v2' : alt === null ? 'не указан' : keyLabel(alt));
+  }
+
   function showSession(fileName, data) {
+    element('session-alt').textContent = altLabel(data);
     element('session-name').textContent = fileName;
     element('active-time').textContent = duration(data.activeMs);
     element('total-downs').textContent = number.format(data.totalDowns);
@@ -189,7 +194,7 @@
     const quality = element('quality');
     quality.hidden = data.quality.status === 'complete';
     quality.textContent = quality.hidden ? '' : partialReason(data);
-    renderMap(element('single-map'), data.keys);
+    renderMap(element('single-map'), data.keys, null, data.altModifierPhysicalId);
     renderRanking('keys', data.keys, singleCells);
     renderRanking('chords', data.chords, singleCells);
     element('session').hidden = false;
@@ -199,6 +204,7 @@
     const card = element('comparison-card').content.cloneNode(true);
     card.querySelector('h3').textContent = title;
     card.querySelector('.file-name').textContent = fileName;
+    card.querySelector('.session-alt').textContent = altLabel(data);
     card.querySelector('.active').textContent = duration(data.activeMs);
     card.querySelector('.gap-summary').textContent = `${number.format(data.gapCount)} · ${duration(data.gapMs)} суммарно`;
     const quality = card.querySelector('.recording-quality');
@@ -230,7 +236,10 @@
     const {keys, chords} = compareSessions(firstData, secondData);
     const comparisonTime = {first: firstData.activeMs > 0, second: secondData.activeMs > 0};
     element('comparison-unavailable').hidden = comparisonTime.first && comparisonTime.second;
-    renderMap(element('compare-map'), keys, comparisonTime);
+    const a = firstData.altModifierPhysicalId;
+    const b = secondData.altModifierPhysicalId;
+    element('alt-warning').hidden = (a ?? null) === (b ?? null);
+    renderMap(element('compare-map'), keys, comparisonTime, a, b);
     renderRanking('compare-keys', keys, comparisonCells);
     renderRanking('compare-chords', chords, comparisonCells);
   }
