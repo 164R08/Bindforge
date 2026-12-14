@@ -202,7 +202,9 @@ test('T45: v3 keyboard and mouse modifiers preserve physical counts and hold sta
     const session = decode(data);
     assert.equal(session.totalDowns, 9n);
     assert.equal(session.holds.get(id).totalHoldMs, 140);
-    assert.deepEqual(session.chords.map(row => row.count), [5, 3]);
+    assert.equal(keyUsage(id, session).summary.left, 8n);
+    assert.equal(keyUsage('key.10', session).summary.firstShare, 1000n);
+    assert.equal(keyUsage('mouse.button1', session).summary.firstShare, 1000n);
   }
 });
 
@@ -212,10 +214,13 @@ test('T45: legacy Caps Lock presses retain their role in either comparison order
   legacy.keys.push(key('key.3A', 2));
   const ordinary = decode(legacy);
   for (const [a,b] of [[configured,ordinary], [ordinary,configured]]) {
-    const result = compareSessions(a, b);
-    assert.equal(result.chords.length, 2);
-    assert.deepEqual(result.keys.find(row => row.id === 'key.3A').firstCount, a === ordinary ? 2 : 1);
+    const result = keyUsage('key.3A', a, b);
+    assert.equal(result.mixed, true);
+    assert.ok(result.rows.every(row => row.delta == null && (row.left === null || row.right === null)));
+    assert.equal(keyUsage('key.10', a, b).rows.length, 3);
   }
+  assert.equal(keyUsage('key.3A', ordinary).modifier, false);
+  assert.equal(keyUsage('key.3A', configured, configured).rows[0].delta, 0n);
 });
 
 test('T43: both versions count Q once and assign the full share to left Alt + Q', () => {

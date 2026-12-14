@@ -375,8 +375,6 @@ async function testPage(cdp, tmp) {
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   for (const [index, file] of usageFiles.entries()) assert.deepEqual(readFileSync(file), savedUsage[index]);
 
-  await evaluate("document.getElementById('close-comparison').click()");
-
   const configured = resolve(__dirname, '../recorder/example-session-v3.json');
   const capsBytes = readFileSync(configured);
   const mouse = JSON.parse(capsBytes);
@@ -384,6 +382,7 @@ async function testPage(cdp, tmp) {
   mouse.keys.push({physicalId: 'key.3A', downs: 2, completedHolds: 2, interruptedHolds: 0, totalHoldMs: 200});
   const mouseFile = join(tmp, 'side-v3.json');
   writeFileSync(mouseFile, JSON.stringify(mouse));
+  await evaluate("document.getElementById('close-comparison').click()");
   await choose([configured]);
   await until(async () => await cell('session-name') === 'example-session-v3.json', 'v3 import');
   assert.equal(await cell('session-alt'), 'Alt Modifier · Caps Lock');
@@ -391,20 +390,25 @@ async function testPage(cdp, tmp) {
   await selectMapKey('key.3A');
   assert.equal(await cell('map-details'), 'Caps Lock · Нажатия — 1');
   assert.match(await cell('map-holds'), /140 мс/);
-  assert.equal(await cell('chords-rows'), 'Caps Lock + Q1');
+  assert.deepEqual(await usageRows(), [['Caps Lock + Q', '1 100%']]);
   for (const file of [legacy, current, mouseFile]) {
     await choose([file], 'open-comparison');
     await until(async () => (await comparisonNames())[1] === file.split(/[\\/]/).pop(), 'different modifier');
     assert.equal(await evaluate("document.getElementById('alt-warning').hidden"), false);
+    assert.equal(await evaluate("document.getElementById('usage-delta').hidden"), true);
+    assert.match(await cell('usage-title'), /Разные роли/);
   }
+  assert.deepEqual(await usageRows(), [['Caps Lock + Q', '1 100%', '—'], ['Без модификаторов', '—', '2 100%']]);
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
   await selectMapKey('mouse.button4');
   assert.match(await cell('map-alt'), /Caps Lock.*Кнопка мыши 4/);
+  assert.deepEqual(await usageRows(), [['Кнопка мыши 4 + Q', '—', '1 100%']]);
   await choose([configured], 'open-comparison');
   await until(async () => (await comparisonNames())[1] === 'example-session-v3.json', 'same modifier');
   assert.equal(await evaluate("document.getElementById('alt-warning').hidden"), true);
   assert.equal(await evaluate(`document.querySelector(${mapKey('mouse.button4')}).hasAttribute('data-alt')`), false);
   await selectMapKey('key.3A');
+  assert.deepEqual(await usageRows(), [['Caps Lock + Q', '1 100%', '1 100%', '0 п. п.']]);
   await evaluate("document.getElementById('close-comparison').click()");
   const pad = JSON.parse(capsBytes);
   pad.altModifierPhysicalId = pad.keys[1].physicalId = pad.chords[0].modifiers[0] = 'key.47';
@@ -413,7 +417,7 @@ async function testPage(cdp, tmp) {
   await choose([padFile]);
   await until(async () => await cell('session-name') === 'pad-v3.json', 'keypad modifier');
   await selectMapKey('key.47');
-  assert.equal(await cell('chords-rows'), 'Num 7 + Q1');
+  assert.deepEqual(await usageRows(), [['Num 7 + Q', '1 100%']]);
   await choose([legacy]);
   await until(async () => await cell('session-name') === 'session-v1.json', 'legacy after v3');
   assert.equal(await evaluate("document.getElementById('map-alt').hidden"), true);
