@@ -6,6 +6,8 @@ function normalizeKeyCode(key) {
  return code;
 }
 
+if (typeof module !== 'undefined') module.exports = {normalizeKeyCode};
+
 const browserKeyCodes = {
  Space:'SPACE', Backquote:'`', ArrowUp:'UPARROW', ArrowDown:'DOWNARROW',
  ArrowLeft:'LEFTARROW', ArrowRight:'RIGHTARROW', Backslash:'\\',

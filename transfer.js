@@ -24,7 +24,7 @@ function abilityRecords(nodes, path) {
   return [...records.values()];
 }
 // Keep source offsets so unrelated KeyValues entries survive byte-for-byte.
-function readBindings(source) {
+function readBindingSections(source) {
   const pattern = /\s+|\/\/[^\r\n]*|"[^"\r\n]*"|[{}]/gy;
   const tokens = [];
   let pos = 0;
@@ -62,6 +62,12 @@ function readBindings(source) {
   const keys = sections.get('Keys'), units = sections.get('Units');
   if (cursor !== tokens.length || !keys) throw Error('Ожидается файл dotakeys_personal.lst с разделом KeyBindings/Keys.');
   const flag = checkedNodes(root.children, path, name => name === 'PerUnitKeybinds', false).get('PerUnitKeybinds');
+  return {keys, units, root, flag};
+}
+
+function readBindings(source) {
+  const {keys, units, root, flag} = readBindingSections(source);
+  const path = ['KeyBindings'];
   const abilities = abilityRecords(keys.children, [...path, 'Keys']);
   const profiles = checkedNodes(units?.children ?? [], [...path, 'Units'], name => name.startsWith('npc_dota_hero_'), true);
   const templates = new Map();
@@ -130,4 +136,8 @@ function buildResult(data,sets,catalog){
  let out=data.source;
  for(const [a,b,v] of edits.sort((x,y)=>y[0]-x[0]))out=out.slice(0,a)+v+out.slice(b);
  return out;
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = {readBindingSections, readBindings, abilityName, transferable, buildResult, verifyResult};
 }
