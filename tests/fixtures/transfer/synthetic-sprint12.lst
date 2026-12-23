@@ -1,0 +1,43 @@
+// Синтетическая раскладка для проверки Bindforge. Не устанавливать в игру.
+"KeyBindings"
+{
+  "PerUnitKeybinds" "1"
+  "Keys"
+  {
+    "ControlGroup1" { "Key" "Q" }
+    "ControlGroup2" { "Key" "PGUP" "Modifier" "alt" }
+    "CourierSelect" { "Key" "F2" }
+    "CourierDeliver" { "Key" "F3" }
+    "Item1" { "Key" "X" }
+    "LearnAbilities" { "Key" "W" "Modifier" "CTRL" }
+    "AbilityPrimary1" { "Key" "Q" }
+    "AbilityPrimary2QuickCast" { "Key" "W" "Mode" "2" }
+  }
+  "Units"
+  {
+    "npc_dota_hero_chen" { "AbilityPrimary1" { "Key" "Q" "Modifier" "ALT" } }
+    "npc_dota_hero_dragon_knight" { "AbilityPrimary1" { "Key" "Q" } }
+    "npc_dota_courier"
+    {
+      "AbilityPrimary1" { "Key" "q" "Mode" "0" }
+      "AbilityPrimary2QuickCast" { "Key" "W" "Mode" "1" }
+      "AbilityPrimary3" { "Key" "V" }
+      "AbilityPrimary1AutoCast" { "Key" "Q" "Modifier" "ALT" }
+    }
+    "npc_dota_neutral_default"
+    {
+      "AbilityPrimary1QuickCast"
+      {
+        "Key" "Q" // сохраняем комментарий
+        "Mode" "2"
+        "ChannelCancel" "ALT"
+        "Custom" { "tag" "тест" }
+      }
+      "AbilitySecondary2" { "Key" "4" }
+    }
+    "npc_dota_neutral_centaur_khan" { "AbilityPrimary1" { "Key" "Q" "Mode" "-1" } }
+    "npc_dota_lycan_wolf1" { "AbilityPrimary1" { "Key" "Q" "Modifier" "" "Mode" "0" } }
+    "npc_dota_brewmaster_storm" { "AbilityPrimary2" { "Key" "W" } }
+    "npc_dota_unknown_summon" { "AbilityPrimary1" { "Key" "Q" } }
+  }
+}

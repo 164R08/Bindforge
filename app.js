@@ -6,6 +6,8 @@ const $=id=>document.getElementById(id), E=(tag,text='')=>Object.assign(document
 const slots=['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate'];
 let data,sets=[],hero='chen',sequence=0;
 const keepShared=new Set();
+const unitKeys=new Set(), unitChoices=new Map();
+let unitsOnly=false;
 let originalBytes,backupRead=0;
 const title=i=>'Раскладка '+(i+1);
 const people=()=>[...new Set([...roster,...data.heroes])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
@@ -87,6 +89,11 @@ $('showHeroes').onclick=()=>setPane('heroes');
 $('showKeys').onclick=()=>setPane('keys');
 $('chooseQuick').onclick=()=>{choosingMode=false;render()};
 $('chooseManual').onclick=()=>{choosingMode=false;$('change').click()};
+$('chooseUnits').onclick=()=>{
+ unitsOnly=true;
+ choosingMode=false;
+ goStep(2);
+};
 function revealRecipients(){
  setPane('heroes');
  const picker=$('picker');
@@ -370,6 +377,9 @@ $('file').onchange=async e=>{
  originalBytes=undefined;
  backupRead++;
  keepShared.clear();
+ unitKeys.clear();
+ unitChoices.clear();
+ unitsOnly=false;
  $('backupStatus').textContent='';
  $('profileWarning').replaceChildren();
  if($('sourceDialog').open)$('sourceDialog').close();
@@ -382,6 +392,9 @@ $('file').onchange=async e=>{
   const bytes=await file.arrayBuffer();
   if(id!==sequence)return;
   data=readBindings(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
+  for(const command of UnitTransfer.scan(data).commands){
+   if(command.group&&UnitTransfer.groupKeys.includes(command.key))unitKeys.add(command.key);
+  }
   originalBytes=new Uint8Array(bytes);
   const warning=$('profileWarning');
   if(data.excluded.size){
@@ -461,6 +474,10 @@ $('backupFile').onchange=async e=>{
 
 const stepNames=['Файл','Раскладки','Проверка'];
 function goStep(target){
+ if(unitsOnly&&target!==2){
+  unitsOnly=false;
+  choosingMode=true;
+ }
  step=target;showStep();$('steps').scrollIntoView({block:'start'});
 }
 function showStep(){
@@ -515,13 +532,8 @@ function changeList(changes){
 }
 function appendUnitBindingReview(host, parsed){
  const readCombination=entry=>{
-  if(!entry.children)return;
-  const keys=entry.children.filter(node=>node.name==='Key');
-  const modifiers=entry.children.filter(node=>node.name==='Modifier');
-  if(keys.length!==1||!keys[0].value||modifiers.length>1||modifiers[0]?.children)return;
-  const key=normalizeKeyCode(keys[0].value);
-  const modifier=(modifiers[0]?.value??'').toUpperCase();
-  return {id:JSON.stringify([modifier,key]),label:[modifier==='ALT'?'Alt':modifier,key].filter(Boolean).join('+')};
+  const id=UnitTransfer.combination(entry);
+  if(id)return {id,label:id.replace(/^ALT\+/,'Alt+')};
  };
  const groups=new Map();
  for(const entry of parsed.keys.children){
@@ -533,11 +545,11 @@ function appendUnitBindingReview(host, parsed){
  }
  const details=E('details');
  const summary=E('summary');
- details.append(summary,E('p','Эти записи сохраняются при переносе. Если назначишь ту же клавишу группе в Dota 2, проверь действие при выборе юнита.'));
+ details.append(summary,E('p','Назначения из готового файла. Совпадение с группой нужно проверить в игре при выборе этого юнита.'));
  let matches=0;
- for(const [id,title] of [['npc_dota_courier','Курьер'],['npc_dota_neutral_default','Блок neutral_default']]){
-  for(const unit of parsed.units?.children??[]){
-   if(unit.name!==id||!unit.children)continue;
+ for(const {node:unit,title} of UnitTransfer.scan(parsed).units){
+   const id=unit.name;
+   if(!unit.children)continue;
    const list=E('ul');
    for(const entry of unit.children){
     const ability=abilityName.exec(entry.name);
@@ -569,12 +581,148 @@ function appendUnitBindingReview(host, parsed){
     }
     details.append(list);
    }
-  }
  }
  if(details.children.length===2)return;
  summary.textContent='Назначения курьера и юнитов в экспорте'+(matches?' · Совпадений с группами: '+matches:'');
  host.append(details);
 }
+function unitKeyLabel(key){return key.replace(/^ALT\+/,'Alt+')}
+
+function unitDestination(row,title){
+ const select=E('select');
+ select.id='unit-key-'+row.entry.start;
+ select.dataset.path=row.path;
+ select.setAttribute('aria-label',title+' · новое сочетание');
+ const keep=E('option','Оставить '+row.key);
+ keep.value='';
+ select.append(keep);
+ for(const prefix of ['','ALT+']){
+  const options=E('optgroup');
+  options.label=prefix?'С Alt':'Без модификатора';
+  for(const key of UnitTransfer.destinations){
+   if(prefix+key===row.key)continue;
+   const option=E('option',unitKeyLabel(prefix+key));
+   option.value=prefix+key;
+   options.append(option);
+  }
+  select.append(options);
+ }
+ select.value=unitChoices.get(row.path)??'';
+ if(row.error)select.setAttribute('aria-invalid','true');
+ select.onchange=()=>{
+  if(select.value)unitChoices.set(row.path,select.value);
+  else unitChoices.delete(row.path);
+  renderExportReview();
+  $(select.id)?.focus({preventScroll:true});
+ };
+ return select;
+}
+
+function showUnitPlan(plan){
+ const host=$('unitReview');
+ const {commands,units,moves,errors,warnings}=plan;
+ const warn=(parent,message)=>{
+  const note=E('p',message);
+  note.className='unitWarning';
+  parent.append(note);
+ };
+ const heading=E('h3','Курьер и подконтрольные существа');
+ const picker=E('div');
+ picker.className='unitKeys';
+ picker.setAttribute('role','group');
+ picker.setAttribute('aria-label','Клавиши подконтрольных групп');
+ host.replaceChildren(heading,E('p','Отметьте текущие или будущие клавиши групп. Выберите замену для каждой мешающей способности. Сами группы настраиваются в Dota 2.'),picker);
+ for(const key of UnitTransfer.groupKeys){
+  const numbers=commands.filter(c=>c.group&&c.key===key).map(c=>c.name.slice(12));
+  const tile=button('',()=>{
+   if(unitKeys.has(key)){
+    unitKeys.delete(key);
+    for(const unit of units)for(const row of unit.bindings)if(row.key===key)unitChoices.delete(row.path);
+   }else unitKeys.add(key);
+   renderExportReview();
+   $(tile.id).focus({preventScroll:true});
+  });
+  tile.id='unit-group-'+key;
+  tile.setAttribute('aria-pressed',String(unitKeys.has(key)));
+  tile.append(E('strong',key),E('small',numbers.length?'Группа '+numbers.join(', '):'План'));
+  picker.append(tile);
+ }
+ if(moves.length)host.append(E('p','Снятие отметки с клавиши отменит её переносы у юнитов.'));
+ const status=E('p');
+ status.setAttribute('role','status');
+ host.append(status);
+ const general=commands.filter(c=>/^Courier/.test(c.name));
+ if(general.length){
+  const details=E('details');
+  details.append(E('summary','Общие команды курьера · без изменений'));
+  for(const c of general)details.append(E('p',unitKeyLabel(c.key)+' · Keys/'+c.name));
+  host.append(details);
+ }
+ for(const [id,title] of [['courier','курьера'],['neutral_default','All Units']]){
+  if(!units.some(u=>u.id===id))warn(host,'В файле нет профиля '+title+'. Проверьте его назначения в Dota 2.');
+ }
+ if(!unitKeys.size){
+  status.textContent='Выберите клавишу для проверки. Пока все назначения юнитов сохраняются.';
+  return;
+ }
+ let remaining=0;
+ for(const unit of units){
+  const rows=unit.bindings.filter(row=>row.selected);
+  if(!rows.length&&!unit.reason)continue;
+  const card=E('article');
+  card.className='unitCard';
+  card.append(E('h4',unit.title),E('code','Units/'+unit.node.name));
+  if(unit.reason)warn(card,unit.reason);
+  for(const hint of unit.hints)warn(card,hint);
+  if(unit.id==='lycan_wolf1'){
+   const shared=units.find(u=>u.id==='neutral_default');
+   if(shared&&!shared.reason){
+    const fifth=shared.bindings.filter(b=>b.slot===slots[4]).map(b=>b.type+' · '+unitKeyLabel(b.to));
+    card.append(E('p','All Units, слот 5 после переноса — '+(fifth.join(', ')||'нет явной клавиши')+'.'));
+   }
+  }
+  const slotList=E('details');
+  slotList.append(E('summary','Шесть слотов в исходном профиле'));
+  for(const [index,slot] of slots.entries()){
+   const bindings=unit.bindings.filter(b=>b.slot===slot).map(b=>b.type+' · '+unitKeyLabel(b.key));
+   slotList.append(E('p','Слот '+(index+1)+' — '+(bindings.join(', ')||'нет явной клавиши')));
+  }
+  card.append(slotList);
+  for(const row of rows){
+   const line=E('div');
+   line.className='unitMove';
+   const type=row.type==='QuickCast'?'Quick Cast':row.type==='Cast'?'Обычный каст':row.type;
+   const label=(row.slot?'Слот '+(slots.indexOf(row.slot)+1)+' · ':'')+type;
+   const mode=field(row.entry,'Mode');
+   const trigger=row.type==='QuickCast'?(mode==='1'?' · нажатие':mode==='2'?' · отпускание':' · режим из файла'):'';
+   const desc=E('div');
+   desc.append(E('strong',label+trigger),E('small',row.entry.name));
+   line.append(desc,E('b',row.key+(row.to===row.key?'':' → '+unitKeyLabel(row.to))));
+   if(row.editable&&!unit.reason)line.append(unitDestination(row,unit.title+' · '+label));
+   else line.append(E('span','Только просмотр'));
+   card.append(line);
+   if(row.error){
+    const alert=E('p',row.error);
+    alert.className='unitError';
+    card.append(alert);
+   }
+   if(row.to===row.key)remaining++;
+  }
+  if(rows.some(r=>r.to!==r.key)){
+   card.append(button('Пропустить профиль',()=>{
+    for(const row of rows)unitChoices.delete(row.path);
+    renderExportReview();
+   }));
+  }
+  host.append(card);
+ }
+ status.textContent='Выбрано замен: '+moves.length+' · Останется совпадений у юнитов: '+remaining+'.';
+ if(remaining)warn(host,'При сохранённом совпадении клавиша может применить способность вместо выбора группы.');
+ for(const message of new Set(warnings))warn(host,message);
+ host.append(E('p','Проверяются только явные записи файла. Отдельно проверьте назначение группы через Ctrl и переключение с каждого юнита.'));
+ if(errors.length)status.textContent+=' Исправьте ошибки перед скачиванием.';
+}
+
 function showSharedBindings(plan){
  const host=$('sharedReview');
  host.replaceChildren(E('h3','Какие общие назначения снять?'));
@@ -640,19 +788,50 @@ function renderExportReview(){
  const download=$('download');
  host.replaceChildren();
  $('sharedReview').replaceChildren();
+ $('sharedReview').hidden=unitsOnly;
+ $('unitReview').replaceChildren();
  download.disabled=true;
  exportText=undefined;
  try{
-  const plan=transferPlan(data,activeSets(),roster,keepShared);
-  updateSummary(plan);
-  showSharedBindings(plan);
-  checkCastPairs(plan);
+  const plan=unitsOnly?unitOnlyPlan(data):transferPlan(data,activeSets(),roster,keepShared);
+  plan.unitPlan=UnitTransfer.plan(data,unitKeys,unitChoices,plan.released);
+  showUnitPlan(plan.unitPlan);
+  if(unitsOnly){
+   $('summary').textContent='Только курьер и существа. Профили героев, общие настройки и группы останутся без изменений.';
+   if(!plan.unitPlan.errors.length&&!plan.unitPlan.moves.length){
+    $('outcome').dataset.error='false';
+    $('outcome').textContent='Для скачивания выберите хотя бы одну замену у юнита.';
+    return;
+   }
+  }else{
+   updateSummary(plan);
+   showSharedBindings(plan);
+   checkCastPairs(plan);
+  }
   const result=buildResult(data,activeSets(),roster,plan);
   const parsed=readBindings(result);
   const heroes=people().filter(id=>!data.excluded.has(id));
   verifyResult(data,activeSets(),roster,parsed,plan);
+  if(plan.unitPlan.moves.length){
+   host.append(E('h3','Изменения у юнитов'),changeList(plan.unitPlan.moves.map(m=>({
+    label:m.path,from:unitKeyLabel(m.key),to:unitKeyLabel(m.to)
+   }))));
+  }
+  host.append(E('p','AutoCast, предметы, группы и общие команды курьера сохраняют свои записи. Изменения относятся к файлу. Наследование пустых слотов в игре ещё не проверено.'));
+  if(!unitsOnly)appendHeroReview(host,parsed,heroes);
+  appendUnitBindingReview(host,parsed);
+  exportText=result;
+  download.disabled=false;
+  $('outcome').dataset.error='false';
+  $('outcome').textContent='Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
+ }catch(err){
+  host.replaceChildren();
+  $('outcome').dataset.error='true';
+  $('outcome').textContent='Не удалось подготовить файл. '+err.message;
+ }
+}
+function appendHeroReview(host,parsed,heroes){
   if(data.flag?.value!=='1')host.append(E('p','В копии включатся индивидуальные настройки способностей (PerUnitKeybinds = 1).'));
-  host.append(E('p','AutoCast, предметы, группы, курьер и подконтрольные существа сохраняют свои записи. Изменения ниже относятся к файлу. Наследование пустых слотов в игре ещё не проверено.'));
   const created=heroes.filter(id=>!data.heroes.has(id));
   if(created.length){
    const added=E('details');
@@ -703,22 +882,12 @@ function renderExportReview(){
    general.append(E('summary','Снятые общие назначения: '+globalChanges.length),changeList(globalChanges));
    host.append(general);
   }
-  appendUnitBindingReview(host,parsed);
   const recipients=E('details');
   recipients.append(E('summary','Получатели раскладок'));
   activeSets().forEach((set,index)=>{
    if(set.targets.size)recipients.append(E('p',title(index)+' · '+[...set.targets].map(nameOf).sort().join(', ')));
   });
   if(recipients.children.length>1)host.append(recipients);
-  exportText=result;
-  download.disabled=false;
-  $('outcome').dataset.error='false';
-  $('outcome').textContent='Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
- }catch(err){
-  host.replaceChildren();
-  $('outcome').dataset.error='true';
-  $('outcome').textContent='Не удалось подготовить файл. '+err.message;
- }
 }
 $('back').onclick=()=>goStep(step-1);
 $('next').onclick=()=>goStep(step+1);

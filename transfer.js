@@ -197,6 +197,10 @@ function transferPlan(data, sets, catalog, keep = new Set()) {
   }
   return {entries, retained, released, cleared};
 }
+function unitOnlyPlan(data) {
+  const entries = new Map([...data.heroes].map(id=>[id,data.templates.get(id) ?? []]));
+  return {unitsOnly:true,entries,released:new Set()};
+}
 function verifyResult(data, sets, catalog, parsed, plan = transferPlan(data,sets,catalog)) {
   function mismatch(path) {
     throw Error('Результат отличается от плана: ' + path);
@@ -218,7 +222,7 @@ function verifyResult(data, sets, catalog, parsed, plan = transferPlan(data,sets
     }
     if (remaining.size) mismatch(path + '/' + remaining.keys().next().value);
   }
-  if (parsed.flag?.value !== '1') mismatch('KeyBindings/PerUnitKeybinds');
+  if (parsed.flag?.value !== (plan.unitsOnly ? data.flag?.value : '1')) mismatch('KeyBindings/PerUnitKeybinds');
   const globals = data.abilities.map(entry => plan.released.has(entry.name)
     ? {...entry, children:entry.children.filter(n => n.name !== 'Key' && n.name !== 'Modifier')}
     : entry);
@@ -239,13 +243,38 @@ function verifyResult(data, sets, catalog, parsed, plan = transferPlan(data,sets
     if (JSON.stringify(collect(data,before)) !== JSON.stringify(collect(parsed,after))) mismatch(path);
   }
   untouched(data.keys.children,parsed.keys.children,n => !abilityName.test(n.name),'Keys');
-  untouched(data.units?.children,parsed.units?.children,n => !n.name.startsWith('npc_dota_hero_'),'Units');
+  const nonHeroes = file => (file.units?.children ?? []).filter(n=>!n.name.startsWith('npc_dota_hero_'));
+  const beforeUnits = nonHeroes(data), afterUnits = nonHeroes(parsed);
+  if (beforeUnits.length !== afterUnits.length) mismatch('Units');
+  beforeUnits.forEach((unit,i)=>{
+    const expected = plan.unitPlan?.replacements.get(unit) ?? raw(data,unit);
+    if (expected !== raw(parsed,afterUnits[i])) mismatch('Units/'+unit.name);
+  });
+  for (const move of plan.unitPlan?.moves ?? []) {
+    const [unitName,recordName] = move.path.split('/');
+    const unit = afterUnits.find(n=>n.name===unitName);
+    const saved = unit?.children?.find(n=>n.name===recordName);
+    const alt = move.to.startsWith('ALT+');
+    if (bindingValue(saved,'Key') !== (alt ? move.to.slice(4) : move.to) ||
+        (bindingValue(saved,'Modifier') || '') !== (alt ? 'ALT' : '')) mismatch('Units/'+move.path);
+    const other = n=>!['Key','Modifier'].includes(n.name);
+    untouched(move.entry.children,saved.children,other,'Units/'+move.path);
+  }
   untouched(data.root.children,parsed.root.children,n => !['Keys','Units','PerUnitKeybinds'].includes(n.name),'KeyBindings');
   if (buildResult(data,sets,catalog,plan) !== parsed.source) mismatch('текст файла вне плана');
 }
 function buildResult(data,sets,catalog,plan = transferPlan(data,sets,catalog)) {
   const nl = data.source.includes('\r\n') ? '\r\n' : '\n', edits = [], blocks = [];
   const raw = n => n.raw ?? data.source.slice(n.start,n.end);
+  if (plan.unitPlan?.errors.length) throw Error(plan.unitPlan.errors.join(' '));
+  for (const [unit,text] of plan.unitPlan?.replacements ?? []) {
+    if (!data.units?.children.includes(unit) || unit.name.startsWith('npc_dota_hero_')) throw Error('Профиль не из текущего файла.');
+    edits.push([unit.start,unit.end,text]);
+  }
+  if (plan.unitsOnly) {
+    if (!edits.length) throw Error('Выберите новое сочетание хотя бы для одной способности юнита.');
+    return applyEdits(data.source,edits);
+  }
   if (![...plan.entries.values()].some(records => records.some(n => transferable(n) && hasKey(n)))) {
     throw Error('Нет назначенных клавиш Cast или Quick Cast для переноса. Проверьте источник и получателей.');
   }
@@ -284,5 +313,5 @@ function buildResult(data,sets,catalog,plan = transferPlan(data,sets,catalog)) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {readBindingSections, readBindings, abilityName, transferable, transferPlan, buildResult, verifyResult};
+  module.exports = {readBindingSections, readBindings, abilityName, transferable, transferPlan, unitOnlyPlan, buildResult, verifyResult};
 }

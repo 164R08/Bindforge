@@ -30,7 +30,7 @@ function createEditor() {
     document: { getElementById, createElement: element, querySelectorAll: () => [] }
   });
   const run = script => vm.runInContext(script, editor);
-  for (const file of ['keyboard.js', 'transfer.js', 'app.js']) {
+  for (const file of ['keyboard.js', 'transfer.js', 'unit-transfer.js', 'app.js']) {
     run(fs.readFileSync(require.resolve('../' + file), 'utf8'));
   }
   const load = (name, read) => getElementById('file').onchange({

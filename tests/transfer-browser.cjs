@@ -194,6 +194,102 @@ async function testPage(cdp, tmp) {
   assert.equal(field(checked.templates.get('axe'),'AbilityPrimary2'),'W');
   const block=checked.profilesById.get('dragon_knight');
   assert.ok(readFileSync(cleared,'utf8').includes(checked.source.slice(block.start,block.end)));
+
+  // T62: export just the selected unit bindings, then use the combined flow.
+  const unitsFile=resolve(__dirname,'fixtures/transfer/synthetic-sprint12.lst');
+  const unitBytes=readFileSync(unitsFile);
+  const selectPath=path=>'#unitReview select[data-path="'+path+'"]';
+  const move=async(path,key)=>{
+    const selector=JSON.stringify(selectPath(path));
+    await evaluate(`(() => {
+      const el=document.querySelector(${selector});
+      el.value=${JSON.stringify(key)};
+      if (!el.value) throw Error('Missing option');
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+  };
+  const courier='npc_dota_courier/AbilityPrimary1';
+  const neutral='npc_dota_neutral_default/AbilityPrimary1QuickCast';
+  const wolf='npc_dota_lycan_wolf1/AbilityPrimary1';
+  const storm='npc_dota_brewmaster_storm/AbilityPrimary2';
+  const centaur='npc_dota_neutral_centaur_khan/AbilityPrimary1';
+  await click('#steps button');
+  await choose(unitsFile);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseUnits');
+  assert.equal(await dom('#download','disabled'),true);
+  assert.equal(await dom('#sharedReview','hidden'),true);
+  assert.equal(await dom('#unit-group-Q',"getAttribute('aria-pressed')"),'true');
+  assert.match(await dom('#unit-group-Q','innerText'),/Группа 1/);
+  assert.match(await dom('#unitReview','innerText'),/слот 1 в Summons и слот 5 в All Units/);
+  assert.match(await dom('#unitReview','innerText'),/All Units, слот 5 после переноса — Cast · 4/);
+  assert.match(await dom('#unitReview','innerText'),/Неизвестный профиль/);
+  assert.equal(await evaluate("document.querySelectorAll('#unitReview select').length"),4);
+  await click('#unit-group-W');
+  assert.match(await dom('#unitReview','innerText'),/Primal Split Cancel/);
+  assert.match(await dom('#unitReview','innerText'),/CTRL\+W/);
+  await move(storm,'B');
+  await click('.unitCard button');
+  assert.equal(await dom(selectPath(storm),'value'),'');
+  await move(courier,'V');
+  assert.match(await dom('#outcome','textContent'),/AbilityPrimary3/);
+  assert.equal(await dom('#download','disabled'),true);
+  await move(courier,'Z');
+  await move(neutral,'C');
+  await move(wolf,'ALT+Q');
+  await move(centaur,'MOUSE4');
+  assert.equal(await dom('#download','disabled'),false);
+  assert.match(await dom('#exportReview','textContent'),/npc_dota_lycan_wolf1.*Стало: Alt\+Q/);
+  await move(courier,'X');
+  assert.equal(await dom('#download','disabled'),true);
+  assert.match(await dom('#outcome','textContent'),/Item1/);
+  await move(courier,'Z');
+  await send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:1,mobile:true});
+  assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'unit review overflow');
+  await send('Emulation.clearDeviceMetricsOverride');
+  renameSync(backup,join(tmp,'sprint11-backup.lst'));
+  const unitBackup=await download('#backup','dotakeys_personal.backup.lst');
+  assert.deepEqual(readFileSync(unitBackup),unitBytes);
+  await choose(unitBackup,'#checkBackup');
+  await wait('#backupStatus',"innerText.includes('байт в байт')");
+  renameSync(join(tmp,resultName),join(tmp,'cleared.lst'));
+  const saved=await download('#download',resultName);
+  const expected=unitBytes.toString('utf8')
+    .replace('"Key" "q"','"Key" "Z"')
+    .replace('"Key" "Q" //','"Key" "C" //')
+    .replace('"Key" "Q" "Mode" "-1"','"Key" "MOUSE4" "Mode" "-1"')
+    .replace('"Modifier" ""','"Modifier" "ALT"');
+  assert.deepEqual(readFileSync(saved),Buffer.from(expected));
+  assert.deepEqual(readFileSync(unitsFile),unitBytes);
+  await click('#steps button');
+  await choose(saved);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseUnits');
+  assert.equal(await dom('#unit-group-W',"getAttribute('aria-pressed')"),'false');
+  assert.equal(await evaluate("document.querySelectorAll('#unitReview select').length"),0);
+  assert.equal(await dom('#download','disabled'),true);
+  await click('#steps button');
+  await choose(unitsFile);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseQuick');
+  await click('#next');
+  await move(courier,'D');
+  await click('#unit-group-D');
+  assert.equal(await dom('#download','disabled'),true);
+  await click('#unit-group-D');
+  assert.equal(await dom('#download','disabled'),false);
+  await click('#unit-group-Q');
+  await click('#unit-group-Q');
+  assert.equal(await dom(selectPath(courier),'value'),'');
+  await move(courier,'Z');
+  await click('#back');
+  await click('#next');
+  assert.equal(await dom(selectPath(courier),'value'),'Z');
+  renameSync(saved,join(tmp,'units-only.lst'));
+  const combined=readBindings(readFileSync(await download('#download',resultName),'utf8'));
+  assert.equal(field(combined.templates.get('axe'),'AbilityPrimary1'),'Q');
+  assert.equal(field(combined.abilities,'AbilityPrimary1'),undefined);
+  assert.equal(field(combined.units.children.find(u=>u.name==='npc_dota_courier').children,'AbilityPrimary1'),'Z');
   await page('guide.html');
   assert.match(await dom('#result','textContent'),/Chen.*Alt\+Q.*Dragon Knight.*Q/);
   assert.deepEqual(events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.text),[]);
@@ -228,7 +324,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56: backup, verification, selective export, cleared Cast, reimport, manual transfer, blocking, guide and narrow layout passed.');
+    console.log('T55–T56, T62: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit transfers, blocking, guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();

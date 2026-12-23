@@ -22,10 +22,11 @@
   <div id="work" hidden>
     <div id="profileWarning" class="transferNotice" role="status" hidden></div>
     <section id="modeChoice" hidden>
-      <h2>Кому назначить клавиши?</h2>
+      <h2>Какие назначения перенести?</h2>
       <div class="choiceGrid">
         <button id="chooseQuick"><strong>Героям без личного профиля</strong><span id="quickCount"></span></button>
         <button id="chooseManual"><strong>Распределить героев вручную</strong><span>Своя раскладка для каждой группы героев</span></button>
+        <button id="chooseUnits"><strong>Только курьер и существа</strong><span>Освободить клавиши групп без изменения героев и общих настроек</span></button>
       </div>
     </section>
     <div id="editing" data-mode="quick" data-pane="heroes">
@@ -55,6 +56,7 @@
       <h2>Проверка раскладок</h2>
       <p id="summary"></p>
       <div id="sharedReview"></div>
+      <div id="unitReview"></div>
       <div id="exportReview"></div>
       <div class="savePanel">
         <div>
@@ -94,5 +96,5 @@
     <button id="sourceReplace" type="button">Заменить назначения</button>
   </form>
 </dialog>
-<script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="app.js"></script>
+<script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="unit-transfer.js"></script><script src="app.js"></script>
 </body></html>
