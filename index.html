@@ -20,6 +20,7 @@
     <span id="status" role="status"></span>
   </section>
   <div id="work" hidden>
+    <div id="profileWarning" class="transferNotice" role="status" hidden></div>
     <section id="modeChoice" hidden>
       <h2>Кому назначить клавиши?</h2>
       <div class="choiceGrid">
@@ -50,7 +51,37 @@
         </div>
       </div>
     </div>
-    <section class="finish" id="finish"><h2>Проверка раскладок</h2><p id="summary"></p><div id="exportReview"></div><p id="outcome" role="status">Общие клавиши Cast и Quick Cast будут освобождены в скачанной копии.</p><button class="cta" id="download">Скачать файл .lst</button></section>
+    <section class="finish" id="finish">
+      <h2>Проверка раскладок</h2>
+      <p id="summary"></p>
+      <div id="sharedReview"></div>
+      <div id="exportReview"></div>
+      <div class="savePanel">
+        <div>
+          <h3>1. Сохраните оригинал</h3>
+          <p>Положите резервную копию вне папки Steam. Перед заменой настроек проверьте, что копия сохранилась.</p>
+          <button id="backup">Скачать резервную копию</button>
+          <button id="checkBackup">Сверить копию с оригиналом</button>
+          <input type="file" id="backupFile" accept=".lst" hidden>
+          <p id="backupStatus" role="status"></p>
+        </div>
+        <div>
+          <h3>2. Скачайте настройки</h3>
+          <p id="outcome" role="status"></p>
+          <button class="cta" id="download">Скачать файл .lst</button>
+        </div>
+      </div>
+      <details class="restoreHelp">
+        <summary>Как проверить настройки и вернуть оригинал</summary>
+        <p>Bindforge создаёт копии в браузере. Он не меняет файлы Steam. Сначала проверьте результат на отдельной тестовой конфигурации.</p>
+        <ol>
+          <li>Закройте Dota 2 и дождитесь завершения синхронизации Steam. Проверьте аккаунт и папку исходного файла.</li>
+          <li>Для проверки положите туда копию результата под именем <code>dotakeys_personal.lst</code>. Запустите игру, проверьте назначения в тренировке и после перезапуска.</li>
+          <li>Для возврата снова закройте игру и дождитесь синхронизации. Скопируйте резервный файл в ту же папку под именем <code>dotakeys_personal.lst</code>. Саму резервную копию сохраните отдельно. Проверьте исходные клавиши после запуска.</li>
+        </ol>
+        <p>Чтение файла игрой и поведение Steam Cloud ещё требуют проверки. При конфликте версий остановитесь и сверьте файлы, прежде чем выбрать, какую версию оставить.</p>
+      </details>
+    </section>
     <div id="actions"><button id="back">Назад</button><div id="editNext"><p id="editSummary" role="status"></p><button class="cta" id="next"></button></div></div>
   </div>
 </main>

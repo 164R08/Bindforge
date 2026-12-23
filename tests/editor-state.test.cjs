@@ -173,3 +173,37 @@ test('T10: changing sources protects manual edits and keeps recipients and previ
   assert.equal(key(), 'A');
   assert.equal(dialog.open, false);
 });
+
+test('T53: a deliberate Delete is distinct from an empty source, a newly ambiguous pair blocks export', async () => {
+  const {run,load,element} = createEditor();
+  const source = '"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "Q" } "AbilityPrimary2" { "Key" "W" } } }';
+  await load('input.lst',async()=>new TextEncoder().encode(source));
+  element('chooseQuick').onclick();
+  run("assignKey(quickSet,'Primary1','QuickCast','Q','')");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  assert.match(element('outcome').textContent,/совпадает/);
+  assert.equal(run('exportText'),undefined);
+  element('back').onclick();
+  run("assignKey(quickSet,'Primary1','','','')");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,false);
+  const entries = run("readBindings(exportText).templates.get('axe')");
+  assert.equal(entries.find(n=>n.name==='AbilityPrimary1').children.length,0);
+  assert.equal(entries.find(n=>n.name==='AbilityPrimary1QuickCast').children[0].value,'Q');
+});
+
+test('T55: a late backup check cannot confirm a different import, invalid UTF-8 invalidates both copies',async()=>{
+  const {run,load,element} = createEditor();
+  await load('a.lst',async()=>configuration('Q'));
+  const pending = Promise.withResolvers();
+  const read = element('backupFile').onchange({target:{files:[{name:'a.lst',arrayBuffer:()=>pending.promise}]}});
+  await load('b.lst',async()=>configuration('W'));
+  pending.resolve(configuration('Q'));
+  await read;
+  assert.equal(element('backupStatus').textContent,'');
+  await load('broken.lst',async()=>new Uint8Array([0xff,0xff]));
+  assert.equal(run('originalBytes'),undefined);
+  assert.equal(run('exportText'),undefined);
+  assert.equal(element('download').disabled,true);
+});

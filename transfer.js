@@ -16,12 +16,20 @@ function checkedNodes(nodes, path, accepts, block) {
   return found;
 }
 
-function abilityRecords(nodes, path) {
-  const records = checkedNodes(nodes, path, name => abilityName.test(name), true);
-  for (const record of records.values()) {
+function abilityRecords(nodes, path, duplicates) {
+  const records = nodes.filter(node => abilityName.test(node.name));
+  const seen = new Set();
+  for (const record of records) {
+    const location = [...path, record.name].join('/');
+    if (!record.children) throw Error('Ожидается раздел: ' + location);
     checkedNodes(record.children, [...path, record.name], name => ['Key','Modifier','Mode'].includes(name), false);
+    if (seen.has(record.name)) {
+      if (!duplicates) throw Error('Повторная запись: ' + location);
+      duplicates.add(record.name);
+    }
+    seen.add(record.name);
   }
-  return [...records.values()];
+  return records;
 }
 // Keep source offsets so unrelated KeyValues entries survive byte-for-byte.
 function readBindingSections(source) {
@@ -65,25 +73,131 @@ function readBindingSections(source) {
   return {keys, units, root, flag};
 }
 
-function readBindings(source) {
+function readBindings(source, {strict = false} = {}) {
   const {keys, units, root, flag} = readBindingSections(source);
   const path = ['KeyBindings'];
   const abilities = abilityRecords(keys.children, [...path, 'Keys']);
   const profiles = checkedNodes(units?.children ?? [], [...path, 'Units'], name => name.startsWith('npc_dota_hero_'), true);
-  const templates = new Map();
+  const templates = new Map(), excluded = new Map(), profilesById = new Map();
   for (const profile of profiles.values()) {
-    templates.set(profile.name.slice(14), abilityRecords(profile.children, [...path, 'Units', profile.name]));
+    const id = profile.name.slice(14);
+    if (!id) throw Error('Не указан ID героя в KeyBindings/Units.');
+    const duplicates = new Set();
+    const entries = abilityRecords(profile.children, [...path, 'Units', profile.name], strict ? undefined : duplicates);
+    profilesById.set(id, profile);
+    if (duplicates.size) excluded.set(id, duplicates);
+    else templates.set(id, entries);
   }
-  return {templates,keys,source,root,units,abilities,heroes:new Set(templates.keys()),flag};
+  return {templates,excluded,profilesById,keys,source,root,units,abilities,heroes:new Set(profilesById.keys()),flag};
 }
 function transferable(n){return !n.name.includes("AutoCast")}
-function resultEntries(data,sets,hero){
- const chosen=sets.find(s=>s.targets.has(hero));
- const existing=data.templates.get(hero);
- if(!chosen&&existing)return existing;
- return [...(chosen?.entries??data.abilities).filter(transferable),...(existing??[]).filter(n=>!transferable(n))];
+const bindingValue = (entry, name) => entry?.children.find(n => n.name === name)?.value;
+const hasKey = entry => Boolean(bindingValue(entry, 'Key')?.trim());
+const bindingFields = ['Key', 'Modifier', 'Mode'];
+
+function applyEdits(source, edits) {
+  const parts = [];
+  let end = source.length;
+  for (const [a,b,v] of edits.sort((x,y) => y[0]-x[0])) {
+    if (b > end || a > b || a < 0) throw Error('Несовместимые изменения файла.');
+    parts.push(source.slice(b,end),v);
+    end = a;
+  }
+  parts.push(source.slice(0,end));
+  return parts.reverse().join('');
 }
-function verifyResult(data, sets, catalog, parsed) {
+
+// Only patch binding fields. The recipient owns its comments, ChannelCancel and unknown fields.
+function mergeBinding(data, prior, incoming) {
+  if (!prior || prior === incoming) return incoming;
+  if (!hasKey(incoming) && !incoming.cleared) return prior;
+  const fields = hasKey(incoming) && bindingValue(incoming,'Mode') !== undefined
+    ? bindingFields : ['Key','Modifier'];
+  const children = [...prior.children], edits = [];
+  for (const name of fields) {
+    const index = children.findIndex(node => node.name === name);
+    const old = children[index];
+    const value = bindingValue(incoming,name);
+    if (value === old?.value) continue;
+    const replacement = value === undefined ? '' : '"'+name+'" "'+value+'"';
+    if (old) {
+      edits.push([old.start-prior.start,old.end-prior.start,replacement]);
+      if (value === undefined) children.splice(index,1);
+      else children[index] = {name,value};
+    } else {
+      children.push({name,value});
+      edits.push([prior.close-prior.start,prior.close-prior.start,' '+replacement+' ']);
+    }
+  }
+  if (!edits.length) return prior;
+  return {name:prior.name, children, raw:applyEdits(data.source.slice(prior.start,prior.end),edits)};
+}
+
+function resultEntries(data, sets, hero) {
+  const chosen = sets.find(s => s.targets.has(hero));
+  if (data.excluded.has(hero)) {
+    if (chosen) throw Error('Повторная запись: Units/npc_dota_hero_'+hero+'/'+[...data.excluded.get(hero)][0]);
+    return [];
+  }
+  const existing = data.templates.get(hero);
+  if (!chosen && existing) return existing;
+  const base = existing ?? data.abilities.filter(transferable);
+  const merged = new Map();
+  for (const entry of chosen?.entries ?? base) {
+    if (!transferable(entry)) continue;
+    // The standalone guide also passes complete records as raw strings.
+    let incoming = entry;
+    if (!entry.children) {
+      const [parsed] = readBindings('"KeyBindings" { "Keys" { '+entry.raw+' } }').abilities;
+      if (parsed?.name !== entry.name) throw Error('Неверная запись: '+entry.name);
+      incoming = {...entry, children:parsed.children};
+    }
+    const prior = base.find(n => n.name === incoming.name);
+    merged.set(incoming.name, mergeBinding(data, prior, incoming));
+  }
+  for (const entry of base) if (!merged.has(entry.name)) merged.set(entry.name,entry);
+  return [...merged.values()];
+}
+
+// DR-10: the cleared Cast saved by Dota contained only Mode=-1. Mode alone
+// is also common on bound slots. Do not infer this state from a missing block,
+// an empty Key, Quick Cast, or a record just created by the editor.
+function isClearedPersonalCast(data, id, record) {
+  return record && !record.name.endsWith('QuickCast') &&
+    record.children.length === 1 && bindingValue(record,'Mode') === '-1' &&
+    data.templates.get(id)?.includes(record);
+}
+
+function transferPlan(data, sets, catalog, keep = new Set()) {
+  const heroes = new Set([...catalog,...data.heroes]);
+  const entries = new Map(), retained = new Map(), released = new Set(), cleared = new Map();
+  const assigned = new Set();
+  for (const set of sets) {
+    if (data.excluded.has(set.source)) throw Error('Нельзя копировать профиль с повтором: '+set.source);
+    for (const id of set.targets) {
+      if (!heroes.has(id)) throw Error('Неизвестный получатель: '+id);
+      if (assigned.has(id)) throw Error('Две раскладки для героя: '+id);
+      assigned.add(id);
+    }
+  }
+  for (const id of heroes) entries.set(id,resultEntries(data,sets,id));
+  for (const entry of data.abilities.filter(transferable).filter(hasKey)) {
+    const blockedBy = [], unbound = [];
+    for (const [id,records] of entries) {
+      const duplicates = data.excluded.get(id);
+      const profile = duplicates ? data.profilesById.get(id).children : records;
+      const personal = profile.find(n => n.name === entry.name);
+      if (duplicates?.has(entry.name)) blockedBy.push(id);
+      else if (isClearedPersonalCast(data,id,personal)) unbound.push(id);
+      else if (!hasKey(personal)) blockedBy.push(id);
+    }
+    if (unbound.length) cleared.set(entry.name,unbound);
+    if (blockedBy.length || keep.has(entry.name)) retained.set(entry.name,blockedBy);
+    else released.add(entry.name);
+  }
+  return {entries, retained, released, cleared};
+}
+function verifyResult(data, sets, catalog, parsed, plan = transferPlan(data,sets,catalog)) {
   function mismatch(path) {
     throw Error('Результат отличается от плана: ' + path);
   }
@@ -105,39 +219,70 @@ function verifyResult(data, sets, catalog, parsed) {
     if (remaining.size) mismatch(path + '/' + remaining.keys().next().value);
   }
   if (parsed.flag?.value !== '1') mismatch('KeyBindings/PerUnitKeybinds');
-  const globals = data.abilities.map(entry => transferable(entry)
+  const globals = data.abilities.map(entry => plan.released.has(entry.name)
     ? {...entry, children:entry.children.filter(n => n.name !== 'Key' && n.name !== 'Modifier')}
     : entry);
   compare(globals, parsed.abilities, 'KeyBindings/Keys');
-  const heroes = new Set([...catalog, ...data.heroes]);
-  for (const id of heroes) {
-    compare(resultEntries(data, sets, id), parsed.templates.get(id), 'KeyBindings/Units/npc_dota_hero_' + id);
+  const raw = (file,node) => node && file.source.slice(node.start,node.end);
+  for (const [id,entries] of plan.entries) {
+    const path = 'KeyBindings/Units/npc_dota_hero_' + id;
+    if (data.excluded.has(id)) {
+      if (raw(data,data.profilesById.get(id)) !== raw(parsed,parsed.profilesById.get(id))) mismatch(path);
+    } else compare(entries, parsed.templates.get(id), path);
   }
   for (const id of parsed.heroes) {
-    if (!heroes.has(id)) mismatch('KeyBindings/Units/npc_dota_hero_' + id);
+    if (!plan.entries.has(id)) mismatch('KeyBindings/Units/npc_dota_hero_' + id);
   }
+  // Compare opaque records independently, including repeated unknown names and their order.
+  function untouched(before, after, accepts, path) {
+    const collect = (file,nodes) => (nodes ?? []).filter(accepts).map(n => raw(file,n));
+    if (JSON.stringify(collect(data,before)) !== JSON.stringify(collect(parsed,after))) mismatch(path);
+  }
+  untouched(data.keys.children,parsed.keys.children,n => !abilityName.test(n.name),'Keys');
+  untouched(data.units?.children,parsed.units?.children,n => !n.name.startsWith('npc_dota_hero_'),'Units');
+  untouched(data.root.children,parsed.root.children,n => !['Keys','Units','PerUnitKeybinds'].includes(n.name),'KeyBindings');
+  if (buildResult(data,sets,catalog,plan) !== parsed.source) mismatch('текст файла вне плана');
 }
-function buildResult(data,sets,catalog){
- const nl=data.source.includes('\r\n')?'\r\n':'\n', edits=[],blocks=[];
- const raw=n=>n.raw??data.source.slice(n.start,n.end);
- for(const hero of new Set([...catalog,...data.heroes])){
-  const existing=data.templates.get(hero);
-  if(existing&&!sets.some(s=>s.targets.has(hero)))continue;
-  const lines=resultEntries(data,sets,hero).filter(transferable).map(raw).join(nl);
-  if(existing){
-   const unit=data.units.children.find(n=>n.name==='npc_dota_hero_'+hero);
-   for(const n of existing.filter(transferable))edits.push([n.start,n.end,'']);
-   edits.push([unit.close,unit.close,nl+lines+nl]);
-  }else blocks.push('"npc_dota_hero_'+hero+'"'+nl+'{'+nl+lines+nl+'}');
- }
- if(blocks.length){const at=data.units?.close??data.root.close;const group=blocks.join(nl);edits.push([at,at,data.units?nl+group+nl:nl+'"Units"'+nl+'{'+nl+group+nl+'}'+nl])}
- for(const n of data.abilities.filter(transferable))for(const child of n.children)if(['Key','Modifier'].includes(child.name))edits.push([child.start,child.end,'']);
- if(data.flag?.value!=='1')edits.push([data.flag?.start??data.root.close,data.flag?.end??data.root.close,'"PerUnitKeybinds" "1"'+nl]);
- let out=data.source;
- for(const [a,b,v] of edits.sort((x,y)=>y[0]-x[0]))out=out.slice(0,a)+v+out.slice(b);
- return out;
+function buildResult(data,sets,catalog,plan = transferPlan(data,sets,catalog)) {
+  const nl = data.source.includes('\r\n') ? '\r\n' : '\n', edits = [], blocks = [];
+  const raw = n => n.raw ?? data.source.slice(n.start,n.end);
+  if (![...plan.entries.values()].some(records => records.some(n => transferable(n) && hasKey(n)))) {
+    throw Error('Нет назначенных клавиш Cast или Quick Cast для переноса. Проверьте источник и получателей.');
+  }
+  for (const [hero,records] of plan.entries) {
+    if (data.excluded.has(hero)) continue;
+    const existing = data.templates.get(hero);
+    if (existing === records) continue;
+    const extra = [];
+    for (const entry of records.filter(transferable)) {
+      const prior = existing?.find(n => n.name === entry.name);
+      if (!prior) extra.push(raw(entry));
+      else if (prior !== entry) edits.push([prior.start,prior.end,raw(entry)]);
+    }
+    const lines = extra.join(nl);
+    if (!existing) {
+      if (!records.some(hasKey)) throw Error('Получился пустой профиль: '+hero+'. Задайте клавиши или измените получателей.');
+      blocks.push('"npc_dota_hero_'+hero+'"'+nl+'{'+nl+lines+nl+'}');
+    } else if (extra.length) {
+      const at = data.profilesById.get(hero).close;
+      edits.push([at,at,nl+lines+nl]);
+    }
+  }
+  if (blocks.length) {
+    const at = data.units?.close ?? data.root.close;
+    const group = blocks.join(nl);
+    edits.push([at,at,data.units ? nl+group+nl : nl+'"Units"'+nl+'{'+nl+group+nl+'}'+nl]);
+  }
+  for (const entry of data.abilities) {
+    if (!plan.released.has(entry.name)) continue;
+    for (const node of entry.children) {
+      if (['Key','Modifier'].includes(node.name)) edits.push([node.start,node.end,'']);
+    }
+  }
+  if (data.flag?.value !== '1') edits.push([data.flag?.start ?? data.root.close,data.flag?.end ?? data.root.close,'"PerUnitKeybinds" "1"'+nl]);
+  return applyEdits(data.source,edits);
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {readBindingSections, readBindings, abilityName, transferable, buildResult, verifyResult};
+  module.exports = {readBindingSections, readBindings, abilityName, transferable, transferPlan, buildResult, verifyResult};
 }

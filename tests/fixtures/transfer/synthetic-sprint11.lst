@@ -1,0 +1,32 @@
+// Учебный файл Bindforge. Только для проверки в браузере.
+"KeyBindings"
+{
+  "PerUnitKeybinds" "0"
+  "Keys"
+  {
+    "AbilityPrimary1" { "Key" "Q" }
+    "AbilityPrimary2QuickCast" { "Key" "W" "Mode" "2" }
+    "AbilityPrimary3" { "Key" "E" }
+    "AbilityPrimary1AutoCast" { "Key" "J" }
+    "ControlGroup6" { "Key" "Q" }
+    "Item1" { "Key" "Z" }
+    "Custom" { "note" "пример" "note" "2" }
+  }
+  "Units"
+  {
+    "npc_dota_hero_chen"
+    {
+      "AbilityPrimary1" { "Key" "Q" "Modifier" "ALT" }
+      "AbilityPrimary2QuickCast" { "Key" "W" "Mode" "2" }
+    }
+    "npc_dota_hero_invoker"
+    {
+      "AbilityPrimary1" { "Key" "T" }
+      "AbilityPrimary2QuickCast" { "Key" "W" "Mode" "1" }
+      "AbilityPrimary3" { "Key" "E" }
+      "AbilityPrimary3" { "Key" "B" }
+    }
+    "npc_dota_courier" { "AbilityPrimary1" { "Key" "C" } }
+    "npc_dota_test_summon" { "AbilityPrimary1" { "Key" "MOUSE4" } }
+  }
+}

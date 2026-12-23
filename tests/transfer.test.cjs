@@ -39,7 +39,8 @@ test('T29: compare all planned heroes, including unknown IDs and untouched AutoC
   const check = text => engine.verifyResult(data, chosen, catalog, engine.readBindings(text));
   check(output);
   assert.throws(() => check(output.replace(cast('W'),cast('E'))), /chen\/AbilityPrimary1/);
-  assert.throws(() => check(output.replace(cast('Q'),'')), /axe\/AbilityPrimary1/);
+  const axe = engine.readBindings(output).templates.get('axe')[0];
+  assert.throws(() => check(output.slice(0,axe.start)+output.slice(axe.end)), /axe\/AbilityPrimary1/);
   assert.throws(() => check(output.replace(extra,extra.replace('"R"','"F"'))), /extra\/AbilityPrimary2AutoCast/);
 });
 
@@ -90,10 +91,13 @@ test('T20: changing Quick Cast preserves global and personal AutoCast blocks', (
   const blocks = nodes => Array.from(nodes, n => output.slice(n.start, n.end));
 
   assert.deepEqual(blocks(parsed.abilities.filter(n => n.name.includes('AutoCast'))), globalAuto);
-  for (const n of parsed.abilities.filter(n => !n.name.includes('AutoCast'))) {
-    assert.ok(n.children.every(c => !['Key', 'Modifier'].includes(c.name)));
-  }
-  assert.deepEqual(blocks(parsed.templates.get('drow_ranger')).sort(), [...personalAuto, binding].sort());
+  // The missing personal Cast may depend on the shared Alt+A. Quick Cast is explicit.
+  assert.equal(blocks(parsed.abilities)[0], '"AbilityPrimary1" { "Key" "A" "Modifier" "ALT" }');
+  assert.ok(parsed.abilities[1].children.every(c => !['Key','Modifier'].includes(c.name)));
+  const personal = parsed.templates.get('drow_ranger');
+  assert.deepEqual(blocks(personal.filter(n => n.name.includes('AutoCast'))), personalAuto);
+  assert.deepEqual(Array.from(personal[0].children,n=>[n.name,n.value]), [['Key','W'],['Mode','1']]);
+  engine.verifyResult(input,[set],['drow_ranger','axe'],parsed);
   assert.deepEqual(blocks(parsed.templates.get('axe')), [
     '"AbilityPrimary1" { "Key" "A" "Modifier" "ALT" }',
     '"AbilityPrimary1QuickCast" { "Key" "Q" "Mode" "1" }'

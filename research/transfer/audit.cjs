@@ -17,7 +17,7 @@ function inspect(source, plannedKey) {
     groups: [], plannedMatches: [], groupMatches: [], malformed: []
   };
   try {
-    readBindings(source);
+    readBindings(source, {strict:true});
   } catch (error) {
     report.importError = error.message;
   }

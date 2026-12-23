@@ -1,10 +1,12 @@
 const aliases={antimage:'Anti-Mage',rattletrap:'Clockwerk',shredder:'Timbersaw',necrolyte:'Necrophos',skeleton_king:'Wraith King',furion:"Nature’s Prophet",zuus:'Zeus',wisp:'Io',nevermore:'Shadow Fiend',abyssal_underlord:'Underlord',obsidian_destroyer:'Outworld Destroyer',magnataur:'Magnus',windrunner:'Windranger',doom_bringer:'Doom',centaur:'Centaur Warrunner',queenofpain:'Queen of Pain',life_stealer:'Lifestealer',vengefulspirit:'Vengeful Spirit'};
-const nameOf=n=>aliases[n]||n.split('_').map(s=>s[0].toUpperCase()+s.slice(1)).join(' ');
+const nameOf=n=>Object.hasOwn(aliases,n)?aliases[n]:n.split('_').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join(' ');
 const field=(entry,name)=>entry.children.find(n=>n.name===name)?.value;
 const combo=n=>[field(n,'Modifier'),normalizeKeyCode(field(n,'Key'))].filter(Boolean).join('+');
 const $=id=>document.getElementById(id), E=(tag,text='')=>Object.assign(document.createElement(tag),{textContent:text});
 const slots=['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate'];
 let data,sets=[],hero='chen',sequence=0;
+const keepShared=new Set();
+let originalBytes,backupRead=0;
 const title=i=>'Раскладка '+(i+1);
 const people=()=>[...new Set([...roster,...data.heroes])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
 function button(text,click){const b=E('button',text);b.onclick=click;return b}
@@ -39,7 +41,8 @@ function updateEntry(s,name,changes){
  const children=(old?.children||[]).filter(n=>!Object.hasOwn(changes,n.name));
  for(const [k,v] of Object.entries(changes))if(v)children.push({name:k,value:v});
  const raw='"'+name+'"\n{\n'+children.map(n=>n.start!==undefined?data.source.slice(n.start,n.end):'"'+n.name+'" "'+n.value+'"').join('\n')+'\n}';
- const entry={name,children,raw};
+ const cleared=Object.hasOwn(changes,'Key')?!changes.Key:old?.cleared;
+ const entry={name,children,raw,cleared};
  if(old)s.entries.splice(s.entries.indexOf(old),1,entry);else s.entries.push(entry);
 }
 function edit(s,name,changes){
@@ -99,10 +102,11 @@ function hasSourceEdits(group){
  const byName=new Map(originals.map(entry=>[entry.name,entry]));
  return group.entries.some(entry=>{
   const original=byName.get(entry.name);
-  return !original||['Key','Modifier','Mode'].some(name=>field(entry,name)!==field(original,name));
+  return !original||entry.cleared||['Key','Modifier','Mode'].some(name=>field(entry,name)!==field(original,name));
  });
 }
 function applySource(group,id){
+ if(data.excluded.has(id))return;
  function finish(){
   group.sourceOpen=false;
   render();
@@ -135,7 +139,7 @@ function attributeGrid(host,group=null,choosing=false,query=''){
  function fill(){
   board.replaceChildren();
   for(const [attr,title] of [['str','Сила'],['agi','Ловкость'],['int','Интеллект'],['all','Универсалы'],['unknown','Другие']]){
-   const names=people().filter(n=>(!choosing||data.templates.has(n))&&(attributes[n]||'unknown')===attr&&(nameOf(n)+' '+n).toLowerCase().includes(search.value.trim().toLowerCase()));if(!names.length)continue;
+   const names=people().filter(n=>!data.excluded.has(n)&&(!choosing||data.templates.has(n))&&(attributes[n]||'unknown')===attr&&(nameOf(n)+' '+n).toLowerCase().includes(search.value.trim().toLowerCase()));if(!names.length)continue;
    const col=E('div');col.className='attributeCol '+attr;const heading=E('h4'),icon=E('img');icon.src='attributes/'+({str:'strength',agi:'agility',int:'intelligence',all:'universal'})[attr]+'.png';icon.alt=title;heading.title=title;if(attr==='unknown')heading.textContent=title;else heading.append(icon);col.append(heading);
    const tiles=E('div');tiles.className='faces';
    for(const n of names){
@@ -148,7 +152,7 @@ function attributeGrid(host,group=null,choosing=false,query=''){
      face.onblur=()=>preview();
     }
 
-    const img=E('img');img.src='portraits/'+n+'.png';img.alt='';img.loading='lazy';face.append(img);face.title=nameOf(n);face.setAttribute('aria-label',nameOf(n));
+    const img=E('img');if(roster.includes(n))img.src='portraits/'+n+'.png';img.alt=roster.includes(n)?'':nameOf(n);img.loading='lazy';face.append(img);face.title=nameOf(n);face.setAttribute('aria-label',nameOf(n));
     if(data.heroes.has(n)){face.classList.add('profileFace');face.title+=' · Личный профиль';face.setAttribute('aria-label',face.title)}
     if(host.id==='previewGrid'){
      face.setAttribute('aria-pressed',hero===n);
@@ -266,7 +270,7 @@ function render(){
   }
   deck.append(cell);
  }
- box.append(deck,E('p','Нажмите на клавишу для переназначения. Delete очищает её, Esc отменяет ввод.'));
+ box.append(deck,E('p','Нажмите на клавишу для переназначения. Delete очищает её, Esc отменяет ввод. Пустое место в исходной раскладке сохраняет клавишу получателя.'));
  if(!quickMode){
   const area=E('div');area.className='routing';
   const route=E('div');route.className='routeTabs';
@@ -281,6 +285,7 @@ function render(){
   box.append(area)
  }
  $('sets').replaceChildren(box);
+ updateSummary(transferPlan(data,activeSets(),roster,keepShared));
  preview();showStep()
 }
 const castModes=[['','Обычный каст'],['QuickCast','Quick Cast']];
@@ -307,9 +312,11 @@ function abilityIcon(heroId,index){
 }
 let showOriginal=false;
 function preview(previewHero=hero){
+ if(!previewHero||data.excluded.has(previewHero))return;
  const before=data.templates.get(previewHero)??data.abilities,after=resultEntries(data,activeSets(),previewHero),shown=showOriginal?before:after;
  const idx=activeSets().findIndex(s=>s.targets.has(previewHero));$('choosePreviewHero').textContent=nameOf(previewHero)+' ▾';$('profileStatus').replaceChildren(E('span',showOriginal?(data.heroes.has(previewHero)?'Исходный личный профиль':'Исходные общие назначения'):(idx>=0?'Получит: '+title(idx):data.heroes.has(previewHero)?'Сохранит личный профиль':'Копия исходных общих назначений')));
- $('previewPortrait').src='portraits/'+previewHero+'.png';
+ $('previewPortrait').hidden=!roster.includes(previewHero);
+ if(!$('previewPortrait').hidden)$('previewPortrait').src='portraits/'+previewHero+'.png';
  document.querySelectorAll('#sets .slotHeading').forEach((heading,index)=>{
   heading.querySelector('img')?.remove();
   const image=abilityIcon(previewHero,index);
@@ -318,8 +325,10 @@ function preview(previewHero=hero){
  $('before').setAttribute('aria-pressed',showOriginal);
  $('after').setAttribute('aria-pressed',!showOriginal);
  if($('devicePanel').open)renderDeviceMap(shown,previewHero);
+}
+function updateSummary(plan){
  const selected=new Set(activeSets().flatMap(s=>[...s.targets]));
- $('summary').textContent=(quickMode?'Новых профилей: ':'Выбрано вручную: ')+selected.size+' · Получат исходные общие: '+people().filter(n=>!selected.has(n)&&!data.heroes.has(n)).length+' · Общих назначений будет снято: '+data.abilities.filter(n=>transferable(n)&&field(n,'Key')).length;
+ $('summary').textContent=(quickMode?'Новых профилей: ':'Выбрано вручную: ')+selected.size+' · Получат исходные общие: '+people().filter(n=>!selected.has(n)&&!data.heroes.has(n)).length+' · Общих назначений будет снято: '+plan.released.size;
  $('editSummary').textContent=$('summary').textContent;
  $('summary').textContent+=' · Сохранят личный профиль: '+[...data.heroes].filter(id=>!selected.has(id)).length;
 }
@@ -357,6 +366,12 @@ $('file').onchange=async e=>{
  const file=e.target.files[0];
  if(!file)return;
  const id=++sequence;
+ e.target.value='';
+ originalBytes=undefined;
+ backupRead++;
+ keepShared.clear();
+ $('backupStatus').textContent='';
+ $('profileWarning').replaceChildren();
  if($('sourceDialog').open)$('sourceDialog').close();
  exportText=undefined;
  $('download').disabled=true;
@@ -367,6 +382,17 @@ $('file').onchange=async e=>{
   const bytes=await file.arrayBuffer();
   if(id!==sequence)return;
   data=readBindings(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
+  originalBytes=new Uint8Array(bytes);
+  const warning=$('profileWarning');
+  if(data.excluded.size){
+   warning.append(E('strong','Повтор назначения. Эти профили останутся без изменений.'));
+   for(const [id,names] of data.excluded){
+    warning.append(E('div',nameOf(id)+' · '+[...names].join(', ')));
+   }
+   warning.append(E('div','Их нельзя выбрать для копирования или замены. Остальные герои доступны.'));
+  }
+  const extra=[...data.heroes].filter(id=>!roster.includes(id));
+  if(extra.length)warning.append(E('div','Вне каталога Bindforge: '+extra.join(', ')+'. Проверьте ID перед заменой личных настроек.'));
   sets=[make(data.abilities)];
   recipientSet=undefined;
   loaded=true;
@@ -376,31 +402,61 @@ $('file').onchange=async e=>{
   quickMode=true;
   $('devicePanel').open=true;
   step=1;
-  $('outcome').textContent='Общие клавиши Cast и Quick Cast будут освобождены в скачанной копии.';
   quickSet=make(data.abilities);
   quickSet.targets=new Set(people().filter(n=>!data.heroes.has(n)));
-  hero=people()[0];
+  hero=people().find(id=>!data.excluded.has(id));
   $('work').hidden=false;
   $('status').textContent=file.name;
   render();
  }catch(err){
   if(id!==sequence)return;
   loaded=false;
+  originalBytes=undefined;
   step=0;
   showStep();
   $('status').textContent=err.message;
  }
 };
 let exportText;
-$('download').onclick=()=>{
- if(exportText===undefined)return;
- const u=URL.createObjectURL(new Blob([exportText]));
+function saveCopy(content,name){
+ const u=URL.createObjectURL(new Blob([content]));
  const a=E('a');
  a.href=u;
- a.download='dotakeys_personal.lst';
+ a.download=name;
  a.click();
- $('outcome').textContent='Файл передан браузеру для скачивания.';
  setTimeout(()=>URL.revokeObjectURL(u),2000);
+}
+$('download').onclick=()=>{
+ if(exportText===undefined||!loaded||step!==2)return;
+ saveCopy(exportText,'dotakeys_personal.lst');
+ $('outcome').textContent='Файл передан браузеру. Перед установкой проверьте резервную копию.';
+};
+$('backup').onclick=()=>{
+ if(!originalBytes)return;
+ saveCopy(originalBytes,'dotakeys_personal.backup.lst');
+ backupRead++;
+ $('backupStatus').dataset.error='false';
+ $('backupStatus').textContent='Оригинал передан браузеру. Для сверки выберите сохранённый файл.';
+};
+$('checkBackup').onclick=()=>$('backupFile').click();
+$('backupFile').onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file||!originalBytes)return;
+ e.target.value='';
+ const read=++backupRead;
+ const status=$('backupStatus');
+ status.textContent='Сверяем файлы…';
+ try{
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(read!==backupRead)return;
+  const equal=bytes.length===originalBytes.length&&bytes.every((byte,i)=>byte===originalBytes[i]);
+  status.dataset.error=String(!equal);
+  status.textContent=equal?file.name+' совпадает с оригиналом байт в байт.':'Файлы отличаются. Не используйте эту копию для восстановления.';
+ }catch{
+  if(read!==backupRead)return;
+  status.dataset.error='true';
+  status.textContent='Не удалось прочитать копию. Выберите сохранённый файл ещё раз.';
+ }
 };
 
 const stepNames=['Файл','Раскладки','Проверка'];
@@ -414,6 +470,8 @@ function showStep(){
   if(i===step)b.setAttribute('aria-current','step');return b
  }));
  $('upload').hidden=step!==0;
+ $('profileWarning').hidden=step===0||!$('profileWarning').children.length;
+ if(step!==2){exportText=undefined;$('download').disabled=true}
 
  $('modeChoice').hidden=step!==1||!choosingMode;
  $('quickCount').textContent='Получателей: '+quickSet.targets.size+' · Одна общая раскладка';
@@ -517,17 +575,90 @@ function appendUnitBindingReview(host, parsed){
  summary.textContent='Назначения курьера и юнитов в экспорте'+(matches?' · Совпадений с группами: '+matches:'');
  host.append(details);
 }
+function showSharedBindings(plan){
+ const host=$('sharedReview');
+ host.replaceChildren(E('h3','Какие общие назначения снять?'));
+ if(!plan.released.size&&!plan.retained.size){
+  host.append(E('p','В общих Cast и Quick Cast нет назначенных клавиш.'));
+  return;
+ }
+ host.append(E('p','Снимите отметку, чтобы оставить назначение в общих настройках. Состав групп и их клавиши задаются в Dota 2.'));
+ for(const entry of data.abilities){
+  if(!plan.released.has(entry.name)&&!plan.retained.has(entry.name))continue;
+  const blocked=plan.retained.get(entry.name)??[];
+  const label=E('label'),check=E('input');
+  check.type='checkbox';
+  check.id='release-'+entry.name;
+  check.checked=plan.released.has(entry.name);
+  check.disabled=blocked.length>0;
+  check.onchange=()=>{
+   if(check.checked)keepShared.delete(entry.name);
+   else keepShared.add(entry.name);
+   renderExportReview();
+   $(check.id).focus({preventScroll:true});
+  };
+  const [,slot,suffix]=abilityName.exec(entry.name);
+  const description='Слот '+(slots.indexOf(slot)+1)+' · '+(suffix?'Quick Cast':'Обычный каст')+' · '+combo(entry);
+  label.append(check,E('span',description+(check.checked?' — снять':' — оставить')));
+  host.append(label);
+  const cleared=plan.cleared.get(entry.name);
+  if(cleared){
+   host.append(E('p',cleared.map(nameOf).join(', ')+' — обычный каст этого слота останется без клавиши в личном профиле.'));
+  }
+  if(blocked.length){
+   label.className='protectedKey';
+   const why=E('details');
+   why.append(E('summary','Снятие заблокировано · героев без однозначной клавиши: '+blocked.length),
+    E('p','В этих профилях нет однозначного назначения для этого варианта. Они могут зависеть от общей клавиши.'),
+    E('p',blocked.map(nameOf).join(', ')));
+   host.append(why);
+  }
+ }
+}
+// A sparse source can leave the other mode on the same combination.
+// Do not silently drop either binding or introduce an ambiguous pair.
+function checkCastPairs(plan){
+ function pair(entries,slot){
+  const keys=castModes.map(([suffix])=>{
+   const entry=entries.find(n=>n.name==='Ability'+slot+suffix);
+   return entry&&field(entry,'Key')?combo(entry).toUpperCase():'';
+  });
+  return keys[0]===keys[1]?keys[0]:'';
+ }
+ for(const [id,entries] of plan.entries){
+  const before=data.templates.get(id)??data.abilities;
+  for(const [index,slot] of slots.entries()){
+   const key=pair(entries,slot);
+   if(key&&key!==pair(before,slot)){
+    throw Error(nameOf(id)+', слот '+(index+1)+'. После переноса '+key+' совпадает у обычного каста и Quick Cast. Задайте разные сочетания или явно очистите один вариант.');
+   }
+  }
+ }
+}
 function renderExportReview(){
  const host=$('exportReview');
  const download=$('download');
  host.replaceChildren();
+ $('sharedReview').replaceChildren();
  download.disabled=true;
  exportText=undefined;
  try{
-  const result=buildResult(data,activeSets(),roster);
+  const plan=transferPlan(data,activeSets(),roster,keepShared);
+  updateSummary(plan);
+  showSharedBindings(plan);
+  checkCastPairs(plan);
+  const result=buildResult(data,activeSets(),roster,plan);
   const parsed=readBindings(result);
-  const heroes=people();
-  verifyResult(data,activeSets(),roster,parsed);
+  const heroes=people().filter(id=>!data.excluded.has(id));
+  verifyResult(data,activeSets(),roster,parsed,plan);
+  if(data.flag?.value!=='1')host.append(E('p','В копии включатся индивидуальные настройки способностей (PerUnitKeybinds = 1).'));
+  host.append(E('p','AutoCast, предметы, группы, курьер и подконтрольные существа сохраняют свои записи. Изменения ниже относятся к файлу. Наследование пустых слотов в игре ещё не проверено.'));
+  const created=heroes.filter(id=>!data.heroes.has(id));
+  if(created.length){
+   const added=E('details');
+   added.append(E('summary','Новые личные профили: '+created.length),E('p',created.map(nameOf).join(', ')));
+   host.append(added);
+  }
   const groups=new Map();
   for(const id of heroes){
    const changes=changedSlots(data.templates.get(id)??data.abilities,parsed.templates.get(id));
@@ -547,7 +678,25 @@ function renderExportReview(){
    card.append(changeList(changes));
    host.append(card);
   }
-  if(!groups.size)host.append(E('p','Клавиши и режимы в профилях героев совпадают с исходными назначениями.'));
+  if(!groups.size)host.append(E('p','В проверенных профилях клавиши и режимы совпадают с исходными назначениями.'));
+  const preserved=E('details');
+  preserved.append(E('summary','Сохранённые назначения героев'));
+  const same=new Map();
+  for(const id of heroes){
+   const before=data.templates.get(id)??data.abilities;
+   const after=parsed.templates.get(id);
+   const rows=[];
+   for(const [index,slot] of slots.entries())for(const [suffix,cast] of castModes){
+    const key=slotBindingLabels(before,slot,suffix)[0];
+    if(key&&key===slotBindingLabels(after,slot,suffix)[0])rows.push('Слот '+(index+1)+' · '+cast+' · '+key);
+   }
+   if(!rows.length)continue;
+   const signature=rows.join(' / ');
+   if(!same.has(signature))same.set(signature,[]);
+   same.get(signature).push(nameOf(id));
+  }
+  for(const [bindings,names] of same)preserved.append(E('h4',names.join(', ')),E('p',bindings));
+  if(same.size)host.append(preserved);
   const globalChanges=changedSlots(data.abilities,parsed.abilities);
   if(globalChanges.length){
    const general=E('details');
@@ -563,9 +712,11 @@ function renderExportReview(){
   if(recipients.children.length>1)host.append(recipients);
   exportText=result;
   download.disabled=false;
-  $('outcome').textContent='Файл готов к скачиванию.';
+  $('outcome').dataset.error='false';
+  $('outcome').textContent='Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
  }catch(err){
   host.replaceChildren();
+  $('outcome').dataset.error='true';
   $('outcome').textContent='Не удалось подготовить файл. '+err.message;
  }
 }

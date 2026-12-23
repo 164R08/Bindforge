@@ -1,0 +1,23 @@
+// Синтетический пример для браузера. Не устанавливать в Dota 2.
+"KeyBindings"
+{
+  "PerUnitKeybinds" "1"
+  "Keys"
+  {
+    "AbilityPrimary1" { "Key" "Q" }
+    "AbilityPrimary2" { "Key" "W" }
+    "AbilityPrimary2AutoCast" { "Key" "w" "Modifier" "ALT" "Mode" "-1" }
+    "AbilityPrimary3" { "Key" "E" }
+  }
+  "Units"
+  {
+    "npc_dota_hero_dragon_knight"
+    {
+      "AbilityPrimary1" { "Key" "Q" "Mode" "-1" }
+      "AbilityPrimary2" { "Mode" "-1" }
+      "AbilityPrimary2QuickCast" { "Mode" "-1" }
+      "AbilityPrimary2AutoCast" { "Mode" "-1" }
+      "AbilityPrimary3" { "Key" "" "Mode" "-1" }
+    }
+  }
+}
