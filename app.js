@@ -623,7 +623,7 @@ function appendUnitBindingReview(host, parsed){
    if(list.children.length){
     details.append(E('h3',title));
     if(id==='npc_dota_neutral_default'){
-     details.append(E('p','Область действия этого блока ещё проверяется.'));
+     details.append(E('p','У отдельных существ могут быть свои назначения.'));
     }
     details.append(list);
    }
@@ -632,7 +632,7 @@ function appendUnitBindingReview(host, parsed){
  summary.textContent='Назначения курьера и юнитов в экспорте'+(matches?' · Совпадений с группами: '+matches:'');
  host.append(details);
 }
-function unitKeyLabel(key){return key.replace(/^ALT\+/,'Alt+')}
+function unitKeyLabel(key){return key.replace(/^ALT\+/,'Alt+').replace(/(^|\+)SEMICOLON$/,'$1;')}
 
 function appendCommandList(host,commands,open=false){
  if(!commands.length)return;
@@ -684,6 +684,59 @@ function unitDestination(row,title,plan,unit){
  return select;
 }
 
+function unitSlotTable(unit){
+ const table=E('table');
+ table.className='unitSlots';
+ table.setAttribute('aria-label',unit.title+' · исходные назначения');
+ const body=E('tbody'),header=E('tr');
+ table.append(body);
+ body.append(header);
+ header.append(E('th','Слот'));
+ slots.forEach((_,i)=>header.append(E('th',String(i+1))));
+ const labels={missing:['—','Нет записи'],unbound:['∅','Запись без клавиши'],empty:['∅','Пустое поле Key'],unclear:['?','Неоднозначная запись']};
+ for(const quick of [false,true]){
+  const tr=E('tr'),type=quick?'Quick Cast':'Обычный каст';
+  body.append(tr);
+  tr.append(E('th',type));
+  for(const slot of slots){
+   const {state,row}=UnitTransfer.slotState(unit,slot,quick);
+   const cell=E('td');
+   tr.append(cell);
+   cell.dataset.state=state;
+   if(!row){
+    const [mark,title]=labels[state];
+    cell.textContent=mark;
+    cell.title=title;
+    cell.setAttribute('aria-label',title);
+    continue;
+   }
+   const key=E('kbd',unitKeyLabel(row.key));
+   if(row.selected){
+    key.className=row.key===row.to||row.error?'unitMatch':'unitReplaced';
+    key.title=row.key===row.to?'Совпадает с клавишей группы':row.error?'Проверьте замену':'Замена на '+unitKeyLabel(row.to);
+   }
+   cell.append(key);
+  }
+ }
+ return table;
+}
+
+function missingUnitProfiles(host,units){
+ const missing=['courier','neutral_default'].filter(id=>!units.some(u=>u.id===id));
+ if(!missing.length)return false;
+ const box=E('div');
+ box.className='unitUnknown';
+ for(const id of missing){
+  const title=id==='courier'?'Курьер':'All Units';
+  const line=E('div');
+  line.append(E('strong',title),E('span','Профиля нет в файле'));
+  box.append(line);
+ }
+ box.append(E('p','Без профиля Bindforge не видит клавиши способностей. Проверьте обычный каст и Quick Cast в Dota 2. Если клавиша группы занята, переназначьте способность в игре и после выхода откройте обновлённый файл.'));
+ host.append(box);
+ return true;
+}
+
 function showUnitPlan(plan,listOpen){
  const host=$('unitReview');
  const {commands,units,moves,errors,warnings}=plan;
@@ -724,6 +777,7 @@ function showUnitPlan(plan,listOpen){
  const status=E('p');
  status.setAttribute('role','status');
  host.append(status);
+ const incomplete=missingUnitProfiles(host,units)||units.some(u=>u.reason);
  const general=commands.filter(c=>/^Courier/.test(c.name));
  if(general.length){
   const details=E('details');
@@ -731,20 +785,28 @@ function showUnitPlan(plan,listOpen){
   for(const c of general)details.append(E('p',unitKeyLabel(c.key)+' · Keys/'+c.name));
   host.append(details);
  }
- for(const [id,title] of [['courier','курьера'],['neutral_default','All Units']]){
-  if(!units.some(u=>u.id===id))warn(host,'В файле нет профиля '+title+'. Проверьте его назначения в Dota 2.');
- }
- if(!unitKeys.size){
-  status.textContent='Выберите клавишу для проверки. Пока все назначения юнитов сохраняются.';
-  return;
- }
+ if(units.length)host.append(E('p','Исходные назначения · — нет записи · ∅ запись без клавиши · ? неоднозначная запись'));
+ const others=E('details');
+ const otherTitle=E('summary');
+ others.append(otherTitle);
  let remaining=0;
- for(const unit of units){
+ // Keep matching cards first and stable while choosing destinations.
+ const matched=unit=>unit.bindings.some(row=>row.selected);
+ for(const unit of [...units].sort((a,b)=>Number(matched(b))-Number(matched(a)))){
   const rows=unit.bindings.filter(row=>row.selected);
-  if(!rows.length&&!unit.reason)continue;
   const card=E('article');
   card.className='unitCard';
-  card.append(E('h4',unit.title),E('code','Units/'+unit.node.name));
+  card.dataset.profile=unit.id;
+  const title=E('h4',unit.id==='neutral_centaur_khan'?'Кентавр · Centaur Conqueror':unit.title);
+  const badge=E('span');
+  badge.className='unitBadge';
+  const hits=rows.filter(r=>r.to===r.key||r.error);
+  badge.textContent=unit.reason?'Только просмотр':!unitKeys.size?'В файле':hits.length?
+   'Совпадение · '+[...new Set(hits.map(r=>unitKeyLabel(r.key)))].join(', '):
+   rows.length?'Замена выбрана':'Нет явных совпадений';
+  if(hits.length||unit.reason)badge.classList.add('attention');
+  title.append(badge);
+  card.append(title,unitSlotTable(unit));
   if(unit.reason)warn(card,unit.reason);
   for(const hint of unit.hints)warn(card,hint);
   if(unit.id==='lycan_wolf1'){
@@ -755,7 +817,7 @@ function showUnitPlan(plan,listOpen){
    }
   }
   const slotList=E('details');
-  slotList.append(E('summary','Шесть слотов в исходном профиле'));
+  slotList.append(E('summary','Все записи слотов, включая AutoCast'),E('code','Units/'+unit.node.name));
   for(const [index,slot] of slots.entries()){
    const bindings=unit.bindings.filter(b=>b.slot===slot).map(b=>b.type+' · '+unitKeyLabel(b.key));
    slotList.append(E('p','Слот '+(index+1)+' — '+(bindings.join(', ')||'нет явной клавиши')));
@@ -788,7 +850,7 @@ function showUnitPlan(plan,listOpen){
    }else if(row.shared){
     warn(card,row.advice);
    }
-   if(row.to===row.key)remaining++;
+  if(row.to===row.key||row.error)remaining++;
   }
   if(rows.some(r=>r.to!==r.key)){
    card.append(button('Пропустить профиль',()=>{
@@ -796,9 +858,15 @@ function showUnitPlan(plan,listOpen){
     renderExportReview();
    }));
   }
-  host.append(card);
+  const compact=!rows.length&&!unit.reason&&!['courier','neutral_default','neutral_centaur_khan'].includes(unit.id);
+  (compact?others:host).append(card);
  }
- status.textContent='Выбрано замен: '+moves.length+' · Останется совпадений у юнитов: '+remaining+'.';
+ if(others.childElementCount>1){
+  otherTitle.textContent='Другие профили без выбранных совпадений · '+(others.childElementCount-1);
+  host.append(others);
+ }
+ status.textContent=!unitKeys.size?'Выберите клавишу группы для проверки.':
+  (incomplete?'Проверка неполная. ':'')+(moves.length?'После замен останется совпадений':'Совпадений в файле')+': '+remaining+' · Выбрано замен: '+moves.length+'.';
  if(remaining)warn(host,'При сохранённом совпадении клавиша может применить способность вместо выбора группы.');
  for(const message of new Set(warnings))if(!moves.some(row=>row.advice===message))warn(host,message);
  host.append(E('p','Проверяются только явные записи файла. Отдельно проверьте назначение группы через Ctrl и переключение с каждого юнита.'));
@@ -881,7 +949,9 @@ function renderExportReview(){
    $('summary').textContent='Только курьер и существа. Профили героев, общие настройки и группы останутся без изменений.';
    if(!plan.unitPlan.errors.length&&!plan.unitPlan.moves.length){
     $('outcome').dataset.error='false';
-    $('outcome').textContent='Для скачивания выберите хотя бы одну замену у юнита.';
+    const canMove=plan.unitPlan.units.some(u=>!u.reason&&u.bindings.some(r=>r.selected&&r.editable));
+    $('outcome').textContent=canMove?'Для скачивания выберите хотя бы одну замену у юнита.':
+     'Для выбранных клавиш нет доступных замен. Скачивать нечего.';
     return;
    }
   }else{
@@ -898,7 +968,7 @@ function renderExportReview(){
     label:m.path,from:unitKeyLabel(m.key),to:unitKeyLabel(m.to)
    }))));
   }
-  host.append(E('p','AutoCast, предметы, группы и общие команды курьера сохраняют свои записи. Изменения относятся к файлу. Наследование пустых слотов в игре ещё не проверено.'));
+  host.append(E('p','AutoCast, предметы, группы и общие команды курьера сохраняют свои записи. Действие клавиш проверьте в тренировке.'));
   if(!unitsOnly)appendHeroReview(host,parsed,heroes);
   appendUnitBindingReview(host,parsed);
   exportText=result;

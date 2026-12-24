@@ -77,7 +77,7 @@ const UnitTransfer = ((ability, normalize) => {
     const neutral = id.startsWith('neutral_') && neutralNames.has(id.slice(8));
     const title = names.get(id) || (neutral ? 'Нейтрал · '+id.slice(8).replaceAll('_',' ') : node.name);
     const hints = [];
-    if (id==='neutral_default') hints.push('Наследование All Units не подтверждено. Проверьте индивидуальные профили и переключение в игре.');
+    if (id==='neutral_default') hints.push('У кентавра без своего профиля топот использует клавишу All Units. Очистка личного слота оставляет его без клавиши, сброс профиля возвращает назначение All Units.');
     if (aliases.some(([pattern,target])=>target===id) || id.startsWith('brewmaster_')) {
       hints.push('У нескольких вариантов существа может быть один профиль. Изменение затронет весь этот профиль.');
     }
@@ -133,6 +133,21 @@ const UnitTransfer = ((ability, normalize) => {
       }
     }
     return {commands,units,ambiguous};
+  }
+
+  // Describe the source, without inferring a default or a player's edit history.
+  function slotState(unit, slot, quick=false) {
+    const name='Ability'+slot+(quick?'QuickCast':'');
+    const entries=(unit.node.children||[]).filter(n=>n.name===name);
+    if (!entries.length) return {state:'missing'};
+    if (entries.length!==1 || !entries[0].children) return {state:'unclear'};
+    const entry=entries[0];
+    const row=unit.bindings.find(b=>b.entry===entry);
+    if (row) return {state:'bound',row};
+    const fields=entry.children.filter(n=>n.name==='Key');
+    if (!fields.length) return {state:'unbound'};
+    if (fields.length===1 && fields[0].value==='') return {state:'empty'};
+    return {state:'unclear'};
   }
 
   // Change only the key token and, if requested, the modifier. Preserve comments,
@@ -243,7 +258,7 @@ const UnitTransfer = ((ability, normalize) => {
     return {units,commands,errors,warnings,moves,replacements,conflicts};
   }
 
-  return {groupKeys,destinations,combination,scan,plan,commandLabel,gameplay};
+  return {groupKeys,destinations,combination,scan,plan,commandLabel,gameplay,slotState};
 })(typeof module==='undefined' ? abilityName : require('./transfer.js').abilityName,
    typeof module==='undefined' ? normalizeKeyCode : require('./keyboard.js').normalizeKeyCode);
 

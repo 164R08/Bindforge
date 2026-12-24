@@ -361,7 +361,27 @@ body>header b{font-size:21px;color:#eee9d9}
 .unitKeys strong{font-size:19px}
 .unitKeys button small{color:inherit;letter-spacing:normal;font-size:12px}
 .unitCard{margin:14px 0;background:#232d2a;border:1px solid #43534c;border-radius:6px;padding:16px}
-.unitCard h4{font-size:18px;color:#f8eaca}
+.unitCard h4{font-size:18px;color:#f8eaca;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.unitBadge{font:600 13px/1.35 'Golos Text',sans-serif;color:#c1d5ca;background:#192421;padding:5px 9px;border-radius:4px}
+.unitBadge.attention{color:#ffcca3;background:#492f22}
+.unitUnknown{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin:14px 0}
+.unitUnknown div{display:grid;grid-template-columns:auto 1fr;column-gap:12px;align-items:center;background:#322e25;border:1px solid #816441;border-radius:6px;padding:12px;color:#ffd9a8}
+.unitUnknown div:before{content:'?';grid-row:span 2;font:bold 22px/34px Georgia;text-align:center;width:34px;border:1px solid #b48b55;border-radius:50%}
+.unitUnknown span{font-size:14px}
+#unitReview .unitUnknown p{grid-column:1/-1;margin:0}
+#unitReview [role=status]{font-weight:600;color:#f6e1ba}
+.unitSlots{width:100%;table-layout:fixed;border-spacing:3px;text-align:center;font:14px/1.35 'Golos Text',sans-serif;color:#a6b6ac}
+.unitSlots th:first-child{text-align:left;width:20%}
+.unitSlots td{height:34px;background:#1a2220;border-radius:4px}
+.unitSlots td[data-state=unbound],.unitSlots td[data-state=empty]{color:#efd4a3;border:1px dashed #978060}
+.unitSlots kbd{display:block;padding:7px 1px;color:#f4efe4;background:#34443f;border-bottom:2px solid #61786e;border-radius:4px;font:600 15px/1.25 'Golos Text',sans-serif}
+.unitSlots .unitMatch{background:#583424;color:#ffd5a9;border-color:#efab69}
+.unitSlots .unitReplaced{background:#224937;color:#b5edcb;border-color:#73b98d}
+@media(max-width:600px){
+ .unitSlots{border-spacing:2px;font-size:12px}
+ .unitSlots th:first-child{width:24%}
+ .unitSlots kbd{font-size:12px}
+}
 .unitCard code,.unitMove small{display:block;color:#a8bbae;font-size:13px}
 .unitMove{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,auto) minmax(140px,190px);gap:12px;align-items:center;margin-top:12px;padding:12px 0;border-top:1px solid #42524c}
 .unitMove b{color:#f3dda2}

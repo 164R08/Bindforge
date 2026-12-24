@@ -1,0 +1,23 @@
+// Synthetic editor test only. Do not install in Dota 2.
+"KeyBindings"
+{
+    "PerUnitKeybinds" "1"
+    "Keys"
+    {
+        "ControlGroup1" { "Key" "Q" }
+        "AbilityPrimary2" { "Key" "W" }
+    }
+    "Units"
+    {
+        "npc_dota_courier" { "AbilityPrimary1" { "Key" "L" } }
+        "npc_dota_neutral_default" { "AbilityPrimary1" { "Key" "SEMICOLON" } }
+        "npc_dota_neutral_centaur_khan"
+        {
+            "AbilityPrimary1" { "Mode" "-1" }
+            "AbilityPrimary2" { "Key" "B" }
+            "AbilityPrimary2QuickCast" { "Key" "Q" "Mode" "2" }
+            "AbilityPrimary3" { "Key" "" }
+            "AbilityPrimary2AutoCast" { "Key" "B" "Modifier" "ALT" }
+        }
+    }
+}

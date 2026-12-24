@@ -13,6 +13,26 @@ const all = 'npc_dota_neutral_default';
 const first = 'AbilityPrimary1';
 const selected = new Set(['Q']);
 
+test('T80: slot diagnostics preserve absent, unbound, empty and independent cast variants', () => {
+  const text=readFileSync(require.resolve('./fixtures/transfer/synthetic-sprint15.lst'),'utf8');
+  const data=readBindings(text);
+  const [delivery,shared,centaur]=units.scan(data).units;
+  assert.equal(units.slotState(delivery,'Primary1').row.key,'L');
+  assert.equal(units.slotState(shared,'Primary1').row.key,'SEMICOLON');
+  assert.equal(units.slotState(centaur,'Primary1').state,'unbound');
+  assert.equal(units.slotState(centaur,'Primary1',true).state,'missing');
+  assert.equal(units.slotState(centaur,'Primary3').state,'empty');
+  const path=centaur.node.name+'/AbilityPrimary2QuickCast';
+  const plan=unitOnlyPlan(data);
+  plan.unitPlan=units.plan(data,selected,new Map([[path,'C']]));
+  const target=plan.unitPlan.units[2];
+  assert.equal(units.slotState(target,'Primary2').row.to,'B');
+  assert.equal(units.slotState(target,'Primary2',true).row.to,'C');
+  const result=buildResult(data,[],roster,plan);
+  assert.equal(result,text.replace('"Q" "Mode"','"C" "Mode"'));
+  verifyResult(data,[],roster,readBindings(result),plan);
+});
+
 test('T73: global courier commands do not imply a stored unit profile or a transferable Q', () => {
   const prefix = source.slice(0, source.indexOf('"Units"'));
   for (const text of [source, prefix+'}', prefix+'"Units" {} }']) {

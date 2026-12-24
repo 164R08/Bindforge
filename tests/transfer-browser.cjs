@@ -242,6 +242,62 @@ async function testPage(cdp, tmp) {
   const block=checked.profilesById.get('dragon_knight');
   assert.ok(readFileSync(cleared,'utf8').includes(checked.source.slice(block.start,block.end)));
 
+  // T81: incomplete coverage must remain visible even with zero explicit matches.
+  for(const mode of ['Units','Quick']){
+    await click('#steps button');
+    await choose(resolve(__dirname,'fixtures/transfer/synthetic-sprint14.lst'));
+    await wait('#modeChoice','offsetWidth');
+    await click('#choose'+mode);
+    if(mode==='Quick')await click('#next');
+    assert.match(await dom('#unitReview [role=status]','innerText'),/неполная.*Совпадений в файле: 0/);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.unitUnknown strong'),e=>e.innerText)"),['Курьер','All Units']);
+    assert.equal(await evaluate("document.querySelectorAll('#unitReview select').length"),0);
+    assert.equal(await dom('#download','disabled'),mode==='Units');
+    assert.equal(await dom('#unit-group-Q',"getAttribute('aria-pressed')"),'true');
+  }
+  // T82: separate Cast and Quick Cast. Never fill a personal slot from All Units.
+  await click('#steps button');
+  await choose(resolve(__dirname,'fixtures/transfer/synthetic-sprint15.lst'));
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseUnits');
+  const personal='[data-profile=neutral_centaur_khan]';
+  assert.equal(await dom('.unitCard','dataset.profile'),'neutral_centaur_khan');
+  assert.equal(await dom('[data-profile=courier] kbd','innerText'),'L');
+  assert.equal(await dom('[data-profile=neutral_default] kbd','innerText'),';');
+  assert.equal(await dom(personal+' td','dataset.state'),'unbound');
+  assert.equal(await dom(personal+' tr:nth-child(2) td:nth-child(3)','innerText'),'B');
+  assert.equal(await dom(personal+' tr:nth-child(3) .unitMatch','innerText'),'Q');
+  assert.equal(await dom(personal+' select','disabled'),false);
+  for(const width of [320,1366]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<500});
+    assert.ok(await evaluate("Array.from(document.querySelectorAll('.unitSlots')).every(el=>el.offsetWidth && el.offsetWidth<=el.parentElement.clientWidth) && document.documentElement.scrollWidth<=innerWidth"),'unit overview overflow '+width);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  await click('#unit-group-Q');
+  assert.match(await dom('#unitReview [role=status]','innerText'),/Выберите клавишу/);
+  assert.equal(await dom(personal+' td','dataset.state'),'unbound');
+  await click('#unit-group-Q');
+  await evaluate(`(() => {
+    const picker=document.querySelector('[data-profile=neutral_centaur_khan] select');
+    picker.value='C';
+    picker.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  assert.match(await dom('#unitReview [role=status]','innerText'),/останется совпадений: 0.*замен: 1/);
+  assert.equal(await dom(personal+' .unitReplaced','innerText'),'Q');
+  assert.equal(await dom(personal+' .moved kbd:last-child','innerText'),'C');
+  assert.equal(await dom('#download','disabled'),false);
+
+  const partialFile=join(tmp,'courier-only.lst');
+  const source15=readFileSync(resolve(__dirname,'fixtures/transfer/synthetic-sprint15.lst'),'utf8');
+  writeFileSync(partialFile,source15.slice(0,source15.indexOf('"npc_dota_neutral_default"'))+'}}');
+  await click('#steps button');
+  await choose(partialFile);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseUnits');
+  assert.equal(await dom('.unitUnknown strong','innerText'),'All Units');
+  assert.equal(await dom('[data-profile=courier] kbd','innerText'),'L');
+  assert.match(await dom('#outcome','innerText'),/нет доступных замен/);
+
   // T62: export just the selected unit bindings, then use the combined flow.
   const unitsFile=resolve(__dirname,'fixtures/transfer/synthetic-sprint12.lst');
   const unitBytes=readFileSync(unitsFile);
@@ -759,7 +815,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56, T62, T65: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit transfers, blocking, interactive guide and narrow layout passed.');
+    console.log('T55–T56, T62, T65, T81–T82: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit diagnostics, unit transfers, blocking, interactive guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();
