@@ -337,6 +337,8 @@ body>header b{font-size:21px;color:#eee9d9}
 #sharedReview label{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:6px 0}
 #sharedReview input{accent-color:#c3d6b3;flex:none;width:16px;height:16px}
 #sharedReview .protectedKey{cursor:default;color:#efd29d}
+#sharedReview .unitProtection{margin:12px 0;padding:14px 16px;border-left:3px solid #d5ab66;background:#332f26;color:#f5e4bd}
+#sharedReview .protectedKey+small{display:block;margin:0 0 10px 24px;color:#dfc59a;overflow-wrap:anywhere}
 #sharedReview details{padding-left:24px}
 #finish summary{cursor:pointer}
 .savePanel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:20px;border-top:1px solid #43504b;padding-top:18px}

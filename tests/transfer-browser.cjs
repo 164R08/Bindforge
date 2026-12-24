@@ -96,7 +96,14 @@ async function testPage(cdp, tmp) {
     return file;
   }
   const fixture=resolve(__dirname,'fixtures/transfer/synthetic-sprint11.lst');
-  const original='\uFEFF'+readFileSync(fixture,'utf8').replace(/\r?\n/g,'\r\n');
+  // Keep the positive selective-release scenarios on independently bound units.
+  const withProfiles=(text,second)=>{
+    const records='"AbilityPrimary1" { "Key" "C" } "AbilityPrimary2'+second+'" { "Key" "L" }';
+    const pair='"npc_dota_courier" { '+records+' }\n"npc_dota_neutral_default" { '+records+' }';
+    if(text.includes('"npc_dota_courier"'))return text.replace('"npc_dota_courier" { "AbilityPrimary1" { "Key" "C" } }',pair);
+    return text.replace(/"Units"\s*\{/,match=>match+'\n'+pair);
+  };
+  const original='\uFEFF'+withProfiles(readFileSync(fixture,'utf8'),'QuickCast').replace(/\r?\n/g,'\r\n');
   const source=join(tmp,'synthetic.lst');
   writeFileSync(source,original);
   const resultName='dotakeys_personal.lst';
@@ -208,7 +215,8 @@ async function testPage(cdp, tmp) {
   assert.equal(await dom('#steps button:last-child','disabled'),true);
 
   // T56: saved clear vs empty Key, choice to retain W, and the downloaded result.
-  const cleared=resolve(__dirname,'fixtures/transfer/synthetic-cleared-cast.lst');
+  const cleared=join(tmp,'with-cleared-cast.lst');
+  writeFileSync(cleared,withProfiles(readFileSync(resolve(__dirname,'fixtures/transfer/synthetic-cleared-cast.lst'),'utf8'),''));
   await choose(cleared);
   await wait('#modeChoice','offsetWidth');
   await click('#chooseQuick');
@@ -408,7 +416,8 @@ async function testPage(cdp, tmp) {
   renameSync(saved,join(tmp,'units-only.lst'));
   const combined=readBindings(readFileSync(await download('#download',resultName),'utf8'));
   assert.equal(field(combined.templates.get('axe'),'AbilityPrimary1'),'Q');
-  assert.equal(field(combined.abilities,'AbilityPrimary1'),undefined);
+  // All Units only has Quick Cast for this slot. Preserve the general Cast.
+  assert.equal(field(combined.abilities,'AbilityPrimary1'),'Q');
   assert.equal(field(combined.units.children.find(u=>u.name==='npc_dota_courier').children,'AbilityPrimary1'),'Z');
   // The key for Stop is taken from the imported file, even when it is not S.
   const remapped=join(tmp,'synthetic-commands.lst');
@@ -439,6 +448,42 @@ async function testPage(cdp, tmp) {
   assert.equal(await dom('#download','disabled'),true);
   await move(courier,'Z');
   assert.equal(await dom('#download','disabled'),false);
+  // T85: no base profiles, no release, including after navigation and reimport.
+  renameSync(join(tmp,resultName),join(tmp,'combined.lst'));
+  const protectedSource=resolve(__dirname,'fixtures/transfer/synthetic-sprint16.lst');
+  for(const mode of ['Quick','Manual']){
+    await click('#steps button');
+    await choose(protectedSource);
+    await wait('#modeChoice','offsetWidth');
+    await click('#choose'+mode);
+    if(mode==='Manual')await click('#picker [data-preview-hero=axe]');
+    await click('#next');
+    await wait('#sharedReview .unitProtection','offsetWidth');
+    assert.match(await dom('#summary','innerText'),/будет снято: 0/);
+    assert.match(await dom('#sharedReview','innerText'),/Курьер · нет профиля.*All Units · нет профиля/);
+    assert.equal(await evaluate("document.querySelectorAll('#sharedReview input:disabled:not(:checked)').length"),6);
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:820,deviceScaleFactor:1,mobile:true});
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'protected assignments overflow');
+    await send('Emulation.clearDeviceMetricsOverride');
+    await click('#back');
+    await click('#next');
+    assert.equal(await dom('#release-AbilityPrimary2','disabled'),true);
+    assert.equal(await dom('#download','disabled'),false);
+    const copy=await download('#download',resultName);
+    const imported=readBindings(readFileSync(copy,'utf8'));
+    assert.equal(field(imported.abilities,'AbilityPrimary2'),'W');
+    assert.equal(field(imported.abilities,'AbilityPrimary2QuickCast'),'T');
+    assert.equal(field(imported.templates.get('axe'),'AbilityPrimary2'),'W');
+    assert.ok(imported.units.children.every(n=>n.name.startsWith('npc_dota_hero_')));
+    await click('#steps button');
+    await choose(copy);
+    await wait('#modeChoice','offsetWidth');
+    await click('#chooseQuick');
+    await click('#next');
+    assert.equal(await dom('#release-AbilityPrimary2','disabled'),true);
+    assert.equal(await dom('#release-AbilityPrimary2QuickCast','checked'),false);
+    renameSync(copy,join(tmp,mode+'-protected.lst'));
+  }
   await testGuide({send,evaluate,dom,click,wait,page});
   assert.deepEqual(events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.text),[]);
 }
@@ -815,7 +860,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56, T62, T65, T81–T82: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit diagnostics, unit transfers, blocking, interactive guide and narrow layout passed.');
+    console.log('T55–T56, T62, T65, T81–T82, T85: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit diagnostics, shared key protection, unit transfers, blocking, interactive guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();

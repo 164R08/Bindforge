@@ -1,0 +1,16 @@
+// Synthetic test only. Do not install in Dota 2.
+"KeyBindings"
+{
+    "Name" "ARROW"
+    "Keys"
+    {
+        "ControlGroup1" { "Key" "Q" }
+        "AbilityPrimary2" { "Key" "W" }
+        "AbilityPrimary2QuickCast" { "Key" "T" "Mode" "2" "ChannelCancel" "ALT" }
+        "AbilityPrimary2AutoCast" { "Key" "W" "Modifier" "ALT" }
+        "AbilityPrimary3" { "Key" "E" }
+        "AbilitySecondary1" { "Key" "D" }
+        "AbilitySecondary2" { "Key" "F" }
+        "AbilityUltimate" { "Key" "R" }
+    }
+}

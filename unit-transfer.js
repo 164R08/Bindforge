@@ -150,6 +150,34 @@ const UnitTransfer = ((ability, normalize) => {
     return {state:'unclear'};
   }
 
+  // The hero planner checks recipients. Before the editor frees a key, also
+  // require explicit evidence for that exact slot and cast in BOTH base units.
+  function protectShared(data,heroPlan){
+    const {units}=scan(data);
+    const bases=[['courier','Курьер'],['neutral_default','All Units']].map(([id,title])=>
+      ({title,unit:units.find(u=>u.id===id)}));
+    const retained=new Map(heroPlan.retained), released=new Set(heroPlan.released);
+    const unitHolds=new Map();
+    for(const entry of data.abilities){
+      if(!released.has(entry.name)&&!retained.has(entry.name))continue;
+      const [,slot,type]=ability.exec(entry.name);
+      const reasons=[];
+      for(const {title,unit} of bases){
+        if(!unit)reasons.push(title+' · нет профиля');
+        else if(unit.reason)reasons.push(title+' · неоднозначный профиль');
+        else {
+          const {state}=slotState(unit,slot,type==='QuickCast');
+          if(state!=='bound')reasons.push(title+(state==='missing'?' · нет записи':state==='unclear'?' · неоднозначная запись':' · без клавиши'));
+        }
+      }
+      if(!reasons.length)continue;
+      unitHolds.set(entry.name,reasons);
+      released.delete(entry.name);
+      if(!retained.has(entry.name))retained.set(entry.name,[]);
+    }
+    return {...heroPlan,retained,released,unitHolds};
+  }
+
   // Change only the key token and, if requested, the modifier. Preserve comments,
   // Mode, ChannelCancel and every other byte of the original unit block.
   function rewrite(data,unit,moves) {
@@ -258,7 +286,7 @@ const UnitTransfer = ((ability, normalize) => {
     return {units,commands,errors,warnings,moves,replacements,conflicts};
   }
 
-  return {groupKeys,destinations,combination,scan,plan,commandLabel,gameplay,slotState};
+  return {groupKeys,destinations,combination,scan,plan,commandLabel,gameplay,slotState,protectShared};
 })(typeof module==='undefined' ? abilityName : require('./transfer.js').abilityName,
    typeof module==='undefined' ? normalizeKeyCode : require('./keyboard.js').normalizeKeyCode);
 

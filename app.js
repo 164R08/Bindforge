@@ -327,7 +327,7 @@ function render({rejected}={}){
   box.append(area)
  }
  $('sets').replaceChildren(box);
- updateSummary(transferPlan(data,activeSets(),roster,keepShared));
+ updateSummary(editorTransferPlan());
  preview();showStep()
  if(rejected)$('sets').querySelector('.rejectedKey')?.focus({preventScroll:true});
 }
@@ -873,6 +873,10 @@ function showUnitPlan(plan,listOpen){
  if(errors.length)status.textContent+=' Исправьте ошибки перед скачиванием.';
 }
 
+function editorTransferPlan(){
+ return UnitTransfer.protectShared(data,transferPlan(data,activeSets(),roster,keepShared));
+}
+
 function showSharedBindings(plan){
  const host=$('sharedReview');
  host.replaceChildren(E('h3','Какие общие назначения снять?'));
@@ -880,7 +884,16 @@ function showSharedBindings(plan){
   host.append(E('p','В общих Cast и Quick Cast нет назначенных клавиш.'));
   return;
  }
- host.append(E('p','Снимите отметку, чтобы оставить назначение в общих настройках. Состав групп и их клавиши задаются в Dota 2.'));
+ if(plan.unitHolds.size){
+  const notice=E('div');
+  notice.className='unitProtection';
+  notice.append(E('strong','Защита общих клавиш курьера и существ'),
+   E('p','После очистки общих назначений курьер или существа могут потерять доступ к способностям. Перенос в личные профили продолжится. Клавиши с пометкой «Защищено» останутся в общих настройках.'),
+   E('p','Проверьте указанные слоты в Dota 2. Если способность доступна, задайте ей отдельную клавишу для того же типа каста. После выхода из игры заново откройте файл.'));
+  host.append(notice);
+ }
+ if(plan.released.size||[...plan.retained].some(([name,heroes])=>!heroes.length&&!plan.unitHolds.has(name)))
+  host.append(E('p','Снимите отметку, чтобы оставить назначение в общих настройках. Состав групп и их клавиши задаются в Dota 2.'));
  for(const entry of data.abilities){
   if(!plan.released.has(entry.name)&&!plan.retained.has(entry.name))continue;
   const blocked=plan.retained.get(entry.name)??[];
@@ -888,7 +901,8 @@ function showSharedBindings(plan){
   check.type='checkbox';
   check.id='release-'+entry.name;
   check.checked=plan.released.has(entry.name);
-  check.disabled=blocked.length>0;
+  const reasons=plan.unitHolds.get(entry.name);
+  check.disabled=blocked.length>0||!!reasons;
   check.onchange=()=>{
    if(check.checked)keepShared.delete(entry.name);
    else keepShared.add(entry.name);
@@ -899,6 +913,13 @@ function showSharedBindings(plan){
   const description='Слот '+(slots.indexOf(slot)+1)+' · '+(suffix?'Quick Cast':'Обычный каст')+' · '+combo(entry);
   label.append(check,E('span',description+(check.checked?' — снять':' — оставить')));
   host.append(label);
+  if(reasons){
+   label.className='protectedKey';
+   const note=E('small','Защищено · '+reasons.join(' / '));
+   note.id=check.id+'-reason';
+   check.setAttribute('aria-describedby',note.id);
+   host.append(note);
+  }
   const cleared=plan.cleared.get(entry.name);
   if(cleared){
    host.append(E('p',cleared.map(nameOf).join(', ')+' — обычный каст этого слота останется без клавиши в личном профиле.'));
@@ -942,7 +963,7 @@ function renderExportReview(){
  download.disabled=true;
  exportText=undefined;
  try{
-  const plan=unitsOnly?unitOnlyPlan(data):transferPlan(data,activeSets(),roster,keepShared);
+  const plan=unitsOnly?unitOnlyPlan(data):editorTransferPlan();
   plan.unitPlan=UnitTransfer.plan(data,unitKeys,unitChoices,plan.released);
   showUnitPlan(plan.unitPlan,listOpen);
   if(unitsOnly){
@@ -974,7 +995,9 @@ function renderExportReview(){
   exportText=result;
   download.disabled=false;
   $('outcome').dataset.error='false';
-  $('outcome').textContent='Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
+  $('outcome').textContent=plan.unitHolds?.size?
+   'Общие назначения сохранены для защиты юнитов: '+plan.unitHolds.size+'. Проверьте список перед скачиванием.':
+   'Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
  }catch(err){
   host.replaceChildren();
   $('outcome').dataset.error='true';
