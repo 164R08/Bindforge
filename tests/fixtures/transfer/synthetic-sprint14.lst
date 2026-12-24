@@ -1,0 +1,24 @@
+// Synthetic test only. Do not install in Dota 2.
+"KeyBindings"
+{
+    "Name" "ARROW"
+    "PerUnitKeybinds" "1"
+    "Keys"
+    {
+        "ControlGroup1" { "Key" "Q" }
+        "CourierSelect" { "Key" "F2" }
+        "CourierDeliver" { "Key" "F3" }
+        "AbilityPrimary2" { "Key" "W" }
+        "AbilityPrimary3" { "Key" "E" }
+        "AbilitySecondary1" { "Key" "D" }
+        "AbilitySecondary2" { "Key" "F" }
+        "AbilityUltimate" { "Key" "R" }
+    }
+    "Units"
+    {
+        "npc_dota_hero_axe"
+        {
+            "AbilityPrimary1" { "Key" "Q" }
+        }
+    }
+}
