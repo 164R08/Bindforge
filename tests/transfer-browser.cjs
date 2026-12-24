@@ -71,7 +71,16 @@ async function testPage(cdp, tmp) {
     await until(()=>evaluate("location.href==="+JSON.stringify(url)+" && document.readyState==='complete'"), name);
   };
   const dom = (selector, property) => evaluate('document.querySelector('+JSON.stringify(selector)+').'+property);
+  const checkIcon = async selector=>{
+    const url=await evaluate("getComputedStyle(document.querySelector("+JSON.stringify(selector)+"),'::after').backgroundImage");
+    assert.match(url,/^url\("/);
+    await evaluate("(()=>{const img=new Image();img.src="+JSON.stringify(url.slice(5,-2))+";return img.decode().then(()=>true)})()");
+  };
   const click = selector => dom(selector,'click()');
+  const setHeroKey=async(binding,code)=>{
+    await click('#sets [data-binding='+binding+']');
+    for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,code,key:code==='Delete'?'Delete':code.slice(3).toLowerCase()});
+  };
   const wait = (selector,property) => until(()=>dom(selector,property),selector+' '+property);
   async function choose(path, selector='#file') {
     const start=events.length;
@@ -92,10 +101,29 @@ async function testPage(cdp, tmp) {
   writeFileSync(source,original);
   const resultName='dotakeys_personal.lst';
   await page('index.html');
+  await checkIcon('#upload .actionCue');
   await choose(source);
   await wait('#modeChoice','offsetWidth');
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.choiceGrid svg')).filter(svg=>svg.getBBox().width>100).length"),3);
   assert.match(await dom('#profileWarning','innerText'),/Invoker.*AbilityPrimary3/);
   await click('#chooseQuick');
+  for(const width of [1366,320]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<500});
+    assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"),'editor overflow');
+    assert.ok(await evaluate(`[1,2].every(n=>{
+      const buttons=Array.from(document.querySelectorAll('.slot .slotBinding:nth-child('+(n+1)+') button'));
+      return buttons.length===6 && buttons.slice(0,${width===320?2:6}).every(b=>b.offsetTop===buttons[0].offsetTop);
+    })`),'Cast rows misaligned');
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  assert.equal(await dom('#sets .emptyBinding','textContent'),'—');
+  await checkIcon('#sets .emptyBinding');
+  await click('#sets .emptyBinding');
+  assert.equal(await dom('#sets .listening','textContent'),'Нажмите…');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  assert.equal(await evaluate("document.querySelector('#sets .listening')"),null);
+  assert.match(await dom('#sets .slotRisk','textContent'),/Выбор группы 6/);
+  assert.match(await dom('#sets .commandList','textContent'),/Предмет 1/);
   await click('#next');
   assert.equal(await dom('#download','disabled'),false);
   assert.equal(await dom('#release-AbilityPrimary3','disabled'),true);
@@ -113,9 +141,13 @@ async function testPage(cdp, tmp) {
   assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'review overflow');
   await send('Emulation.clearDeviceMetricsOverride');
   const backup=await download('#backup','dotakeys_personal.backup.lst');
+  assert.equal(await dom('#checkBackup',"classList.contains('actionCue')"),true);
+  assert.equal(await dom('#backupStatus',"hasAttribute('data-error')"),false);
   assert.deepEqual(readFileSync(backup),Buffer.from(original));
   await choose(backup,'#checkBackup');
   await wait('#backupStatus',"innerText.includes('байт в байт')");
+  assert.equal(await dom('#checkBackup',"classList.contains('actionCue')"),false);
+  assert.equal(await dom('#backupStatus','dataset.error'),'false');
   const output=await download('#download',resultName);
   const exported=readFileSync(output,'utf8');
   const parsed=readBindings(exported);
@@ -129,6 +161,7 @@ async function testPage(cdp, tmp) {
   assert.deepEqual(readFileSync(source),Buffer.from(original));
   await choose(output,'#checkBackup');
   await wait('#backupStatus',"innerText.includes('отличаются')");
+  assert.equal(await dom('#backupStatus','dataset.error'),'true');
   // Only a disposable directory is used for installation and recovery.
   const testDir=join(tmp,'test-settings');
   mkdirSync(testDir);
@@ -139,6 +172,7 @@ async function testPage(cdp, tmp) {
   await choose(installed);
   await wait('#modeChoice','offsetWidth');
   assert.equal(await dom('#backupStatus','textContent'),'');
+  assert.equal(await dom('#backupStatus',"hasAttribute('data-error')"),false);
   assert.match(await dom('#quickCount','innerText'),/Получателей: 0/);
   renameSync(output,join(tmp,'quick.lst'));
 
@@ -151,6 +185,11 @@ async function testPage(cdp, tmp) {
   await click('#chooseManual');
   assert.equal(await evaluate("document.querySelectorAll('#picker [data-preview-hero=invoker]').length"),0);
   await click('#picker [data-preview-hero=axe]');
+  if(await dom('#showKeys','offsetWidth'))await click('#showKeys');
+  await setHeroKey('AbilityPrimary1','KeyW');
+  assert.match(await dom('#bindingConflict','textContent'),/W.*Слот 2.*Quick Cast/);
+  assert.equal(await dom('#sets .rejectedKey','textContent'),'Q');
+  assert.equal(await dom('#sets .occupiedKey','textContent'),'W');
   await click('#sets .routeTabs button');
   assert.equal(await evaluate("document.querySelectorAll('#sets [title^=Invoker]').length"),0);
   await click('#sets [title^=Chen]');
@@ -173,6 +212,14 @@ async function testPage(cdp, tmp) {
   await choose(cleared);
   await wait('#modeChoice','offsetWidth');
   await click('#chooseQuick');
+  // T72: reproduce the empty first slot and occupied W from the player's example.
+  await setHeroKey('AbilityPrimary1','Delete');
+  await setHeroKey('AbilityPrimary1','KeyW');
+  assert.match(await dom('#bindingConflict','textContent'),/W.*Слот 2.*Обычный каст/);
+  assert.equal(await dom('#sets .rejectedKey','textContent'),'—');
+  assert.equal(await dom('#sets .occupiedKey','textContent'),'W');
+  await setHeroKey('AbilityPrimary1','KeyQ');
+  assert.equal(await evaluate("document.querySelector('#bindingConflict')"),null);
   await click('#next');
   const w='#release-AbilityPrimary2';
   assert.equal(await dom(w,'disabled'),false);
@@ -225,6 +272,18 @@ async function testPage(cdp, tmp) {
   assert.match(await dom('#unitReview','innerText'),/All Units, слот 5 после переноса — Cast · 4/);
   assert.match(await dom('#unitReview','innerText'),/Неизвестный профиль/);
   assert.equal(await evaluate("document.querySelectorAll('#unitReview select').length"),4);
+  const option=key=>dom(selectPath(courier)+' option[value="'+key+'"]','textContent');
+  assert.match(await option('X'),/проверить · Предмет 1/);
+  assert.equal(await option('ALT+X'),'Alt+X');
+  assert.match(await option('ALT+PAGEUP'),/Выбор группы 2/);
+  assert.match(await option('V'),/Способность 3/);
+  assert.match(await option('F2'),/Выбор курьера/);
+  assert.equal(await option('Z'),'Z');
+  await move(courier,'F2');
+  assert.equal(await dom('#unitReview .conflict kbd:last-child','textContent'),'F2');
+  assert.match(await dom('#unitReview .unitError','textContent'),/F2.*Выбор курьера/);
+  assert.equal(await dom('#download','disabled'),true);
+  await click('.unitCard button');
   await click('#unit-group-W');
   assert.match(await dom('#unitReview','innerText'),/Primal Split Cancel/);
   assert.match(await dom('#unitReview','innerText'),/CTRL\+W/);
@@ -235,14 +294,19 @@ async function testPage(cdp, tmp) {
   assert.match(await dom('#outcome','textContent'),/AbilityPrimary3/);
   assert.equal(await dom('#download','disabled'),true);
   await move(courier,'Z');
+  assert.equal(await dom('#unitReview .moved kbd:last-child','textContent'),'Z');
   await move(neutral,'C');
   await move(wolf,'ALT+Q');
   await move(centaur,'MOUSE4');
   assert.equal(await dom('#download','disabled'),false);
   assert.match(await dom('#exportReview','textContent'),/npc_dota_lycan_wolf1.*Стало: Alt\+Q/);
   await move(courier,'X');
+  assert.equal(await dom('#download','disabled'),false);
+  assert.match(await dom('#unitReview','textContent'),/Предмет 1.*Обе записи сохранятся/);
+  await move(neutral,'X');
   assert.equal(await dom('#download','disabled'),true);
   assert.match(await dom('#outcome','textContent'),/Item1/);
+  await move(neutral,'C');
   await move(courier,'Z');
   await send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:1,mobile:true});
   assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'unit review overflow');
@@ -290,9 +354,380 @@ async function testPage(cdp, tmp) {
   assert.equal(field(combined.templates.get('axe'),'AbilityPrimary1'),'Q');
   assert.equal(field(combined.abilities,'AbilityPrimary1'),undefined);
   assert.equal(field(combined.units.children.find(u=>u.name==='npc_dota_courier').children,'AbilityPrimary1'),'Z');
-  await page('guide.html');
-  assert.match(await dom('#result','textContent'),/Chen.*Alt\+Q.*Dragon Knight.*Q/);
+  // The key for Stop is taken from the imported file, even when it is not S.
+  const remapped=join(tmp,'synthetic-commands.lst');
+  writeFileSync(remapped,unitBytes.toString('utf8').replace('"Item1"',
+    '"HeroStop" { "Key" "P" } "HeroAttack" { "Key" "S" } "ControlGroupCycle" { "Key" "TAB" } "CameraSavedPosition1" { "Key" "D" } "Item1"'));
+  await click('#steps button');
+  await choose(remapped);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseQuick');
+  await click('#sets .commandList summary');
+  await click('#sets [data-binding=AbilityPrimary1]');
+  for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,code:'KeyP',key:'p'});
+  assert.match(await dom('#sets .slotRisk','textContent'),/P · Остановка/);
+  assert.equal(await dom('#sets .commandList','open'),true);
+  await click('#next');
+  assert.match(await option('D'),/Позиция камеры 1/);
+  assert.match(await option('S'),/проверить · Атака/);
+  assert.match(await option('TAB'),/проверить · Следующий юнит/);
+  await move(courier,'TAB');
+  assert.equal(await dom('#download','disabled'),false);
+  await move(centaur,'TAB');
+  assert.equal(await dom('#download','disabled'),true);
+  await move(centaur,'C');
+  assert.match(await option('P'),/Остановка/);
+  assert.equal(await option('ALT+P'),'Alt+P');
+  await move(courier,'P');
+  assert.match(await dom('#unitReview .unitError','textContent'),/P · Остановка/);
+  assert.equal(await dom('#download','disabled'),true);
+  await move(courier,'Z');
+  assert.equal(await dom('#download','disabled'),false);
+  await testGuide({send,evaluate,dom,click,wait,page});
   assert.deepEqual(events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.text),[]);
+}
+
+// T65: use the same local links, controls and preview available to a player.
+async function testGuide({send,evaluate,dom,click,wait,page}){
+  const keyQ=async()=>{
+    for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,code:'KeyQ',key:'q'});
+  };
+  const check=async(step,inline=false)=>{
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('main section:not([hidden])'),el=>el.id)"),inline?['step2','step3']:['step'+step]);
+    const offset=step>3&&!await dom('#separate','checked')?1:0;
+    assert.equal(await dom('#chapters [aria-current] span','textContent'),'0'+(step-offset));
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'overflow at step '+step);
+    assert.ok(await evaluate("document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1"),'navigation below viewport at '+step);
+  };
+  const centaur='#units article:first-child',courier='#units article:last-child';
+  const chooseKey=async(unit,key)=>{
+    const selector=unit+' input';
+    const point=await evaluate(`(()=>{
+      const input=document.querySelector(${JSON.stringify(selector)});
+      input.scrollIntoView({block:'center'});
+      const {x,y,width,height}=input.getBoundingClientRect();
+      return {x:x+width/2,y:y+height/2};
+    })()`);
+    for(const type of ['mousePressed','mouseReleased']){
+      await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    }
+    assert.equal(await dom(unit+' kbd','textContent'),'…');
+    if(key==='mobile'){
+      await send('Input.insertText',{text:'z'});
+    }else{
+      const code=key==='Escape'||key==='F1'?key:'Key'+key;
+      for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,code,key:key==='Escape'?key:key.toLowerCase()});
+    }
+  };
+  const recipients=require('node:vm').runInNewContext(readFileSync(resolve(__dirname,'../heroes.js'),'utf8')+';roster.length-2');
+  const hit=selector=>evaluate("document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect().top<document.querySelector('footer').getBoundingClientRect().top");
+  await page('index.html');
+  await click('.guideLink');
+  await until(()=>evaluate("location.pathname.endsWith('/guide.html') && document.readyState==='complete'"),'open guide');
+  await wait('#capture','readyState>=2');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#play')).animationName"),'pressKey');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#play svg')).animationName"),'pressArrow');
+  assert.equal(await dom('#capture','paused'),true);
+  await keyQ();
+  assert.equal(await dom('#play svg','getBoundingClientRect().width'),0);
+  assert.equal(await dom('#play','getAnimations({subtree:true}).length'),0);
+  await wait('#capture','ended');
+  assert.match(await dom('#playStatus','innerText'),/Chen.*Dragon Knight/);
+  assert.equal(await evaluate("document.querySelectorAll('canvas.ready').length"),2);
+  for(const separate of [false,true])for(const width of [1366,1024,768,360,320]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<500});
+    await click('#reset');
+    if(await dom('#separate','checked')!==separate)await click('#separate');
+    await check(1);
+    assert.ok(await evaluate(`(()=>{
+      const arrow=document.querySelector('#play svg').getBoundingClientRect();
+      const key=document.querySelector('#play').getBoundingClientRect();
+      return arrow.width>0&&arrow.top>=0&&arrow.bottom<=key.top&&arrow.left>=key.left&&arrow.right<=key.right;
+    })()`),'arrow should point to Q after reset');
+    assert.equal(await dom('#result','textContent'),'');
+    assert.equal(await dom('#chapters button:last-child','disabled'),true);
+    await click('#next');
+    await check(2);
+    assert.equal(await evaluate("document.querySelectorAll('#chapters button:not([hidden])').length"),separate?6:5);
+    assert.equal(await dom('#defaultKeys .strip','textContent'),'QWEDFR');
+    assert.equal(await dom('#defaultKeys kbd','className'),'');
+    assert.equal(await dom('#affected .personal','textContent'),'Alt+Q');
+    const hero=id=>'#affected [data-hero='+id+'] ';
+    const dk=hero('dragon_knight'), lina=hero('lina'), chen=hero('chen');
+    assert.equal(await dom(chen+'p','textContent'),'Q не используется');
+    for(const row of [dk,lina]){
+      assert.equal(await dom(row+'small','textContent'),'Общие настройки');
+      assert.equal(await dom(row+'.strip','textContent'),'QWEDFR');
+      assert.equal(await dom(row+'kbd','className'),'');
+    }
+    assert.equal(await dom('#next','disabled'),true);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#defaultKeys kbd')).backgroundColor!==getComputedStyle(document.querySelector('#affected .personal')).backgroundColor"),true);
+    await click('#assign');
+    assert.ok(await hit('#affected .duel'));
+    assert.equal(await dom('#groupKey','innerText'),'Q');
+    assert.equal(await dom('#defaultKeys .strip','textContent'),'—WEDFR');
+    assert.equal(await dom('#next','disabled'),true);
+    assert.ok(await hit('#personalQ'));
+    for(const row of [chen,dk,lina])assert.equal(await dom(row+'p','textContent'),'Q → Выбор группы 1');
+    assert.equal(await dom(dk+'.strip','textContent'),'—WEDFR');
+    assert.equal(await dom(lina+'.strip','textContent'),'—WEDFR');
+    assert.equal(await dom('#personalQ kbd','textContent'),'Q');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.slotTarget'),'::after').animationName"),'hintQ');
+    if(!separate&&width===1366)await evaluate("Promise.all(document.querySelector('.teachQ').getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)");
+    assert.equal(await dom('#next','disabled'),true);
+    assert.equal(await dom(dk+'small','textContent'),'Общие настройки');
+    const point=await evaluate(`(()=>{
+      const {x,y,width,height}=document.querySelector('${separate?'.slotTarget':'#personalQ'}').getBoundingClientRect();
+      return {x:x+width/2,y:y+height/2};
+    })()`);
+    assert.ok(point.y>0&&point.y<await dom('footer','getBoundingClientRect().top'));
+    for(const type of ['mousePressed','mouseReleased']){
+      await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    }
+    assert.equal(await dom(dk+'small','textContent'),'Личный профиль');
+    assert.equal(await dom(dk+'.strip','textContent'),'QWEDFR');
+    assert.equal(await dom(dk+'.personal','textContent'),'Q');
+    assert.equal(await dom(dk+'p','textContent'),'Q → Breathe Fire');
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('#affected [data-hero=dragon_knight] .copied'),k=>k.textContent).join('')"),'WEDFR');
+    assert.match(await dom('#priorityLead','textContent'),/скопировала остальные пять/);
+    assert.equal(await dom('#next','disabled'),!separate);
+    assert.equal(await dom(dk+'.blocked span','textContent'),'→ Выбор группы 1');
+    assert.equal(await dom(dk+'.blocked small','textContent'),'не сработает');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#affected .blocked span')).textDecorationLine"),'none');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#affected .winner')).animationName"),'takePriority');
+    await check(2,!separate);
+    await click('#assign');
+    assert.equal(await dom('#groupKey','innerText'),'—');
+    assert.equal(await dom(dk+'small','textContent'),'Общие настройки');
+    await click('#assign');
+    await keyQ();
+    assert.equal(await dom(dk+'p','textContent'),'Q → Breathe Fire');
+    assert.equal(await dom(lina+'.strip','textContent'),'—WEDFR');
+    assert.equal(await dom('#defaultKeys .strip','textContent'),'—WEDFR');
+    assert.equal(await dom('#groupKey','innerText'),'Q');
+    for(const row of [chen,lina])assert.equal(await dom(row+'p','textContent'),'Q → Выбор группы 1');
+    const transferTab='#chapters button:nth-child(4)';
+    assert.equal(await dom(transferTab,'disabled'),true);
+    await click(separate?'#next':'#toManual');
+    await check(separate?3:2,!separate);
+    assert.equal(await dom('#next','disabled'),true);
+    await click('#next');
+    await click(transferTab);
+    await check(separate?3:2,!separate);
+    const count=selector=>evaluate('document.querySelectorAll('+JSON.stringify(selector)+').length');
+    assert.equal(await count('#manual button'),recipients+2);
+    assert.equal(await count('#manual [data-state=missing]'),recipients);
+    assert.equal(await dom('#manualCount','innerText'),'Без профиля · '+recipients);
+    assert.equal(await dom('#queueFaces img','dataset.hero'),'lina');
+    const border=selector=>evaluate('getComputedStyle(document.querySelector('+JSON.stringify(selector)+')).borderTopColor');
+    assert.equal(await border('#manual [data-hero=axe]'),'rgb(202, 116, 103)');
+    await click('#manual [data-hero=dragon_knight]');
+    assert.equal(await dom('#configure','disabled'),true);
+    await click('#manual [data-hero=axe]');
+    assert.equal(await dom('#queueFaces img','dataset.hero'),'axe');
+    assert.equal(await dom('#manualPreview .strip','textContent'),'—WEDFR');
+    await click('#configure');
+    assert.equal(await dom('#manualPreview .strip','textContent'),'QWEDFR');
+    assert.equal(await dom('#manual [data-hero=axe] span','innerText'),'Q');
+    assert.equal(await border('#manual [data-hero=axe]'),'rgb(145, 202, 159)');
+    assert.equal(await dom('#manual [data-hero=lina] span','innerText'),'—');
+    assert.equal(await dom('#manualCount','innerText'),'Без профиля · '+(recipients-1));
+    assert.equal(await count('#queueFaces [data-hero=axe]'),0);
+    assert.equal(await dom('#queueCount','textContent'),String(recipients-1));
+    await click('#undoManual');
+    assert.equal(await dom('#queueCount','textContent'),String(recipients));
+    assert.equal(await count('#manual [data-state=missing]'),recipients);
+    assert.equal(await dom(transferTab,'disabled'),true);
+    assert.equal(await dom('#next','disabled'),true);
+    await evaluate("document.querySelector('#configure').scrollIntoView({block:'center'})");
+    await keyQ();
+    assert.equal(await dom('#manual [data-hero=lina] span','textContent'),'Q');
+    assert.equal(await dom(lina+'.winner','textContent'),'Q → Первая способность');
+    assert.equal(await count(lina+'.crowd img'),7);
+    assert.equal(await dom(lina+'.blocked small','textContent'),'не сработает');
+    assert.equal(await dom(transferTab,'disabled'),false);
+    await click('#configure');
+    assert.equal(await dom(transferTab,'disabled'),true);
+    assert.equal(await dom(lina+'p','textContent'),'Q → Выбор группы 1');
+    assert.equal(await dom('#queueFaces img','dataset.hero'),'lina');
+    await click('#configure');
+    assert.equal(await dom('#next','disabled'),false);
+    await click(transferTab);
+    await check(4);
+    await click('#back');
+    await check(separate?3:2,!separate);
+    await click('#next');
+    await check(4);
+    await click('#setup summary');
+    assert.match(await dom('#setup','innerText'),/Распределить героев вручную.*Alt\+Q/);
+    await check(4);
+    await click('#setup summary');
+    assert.equal(await dom('#next','disabled'),true);
+    assert.equal(await dom('#sharedKeys','textContent'),'—WEDFR');
+    assert.equal(await dom('#transferPreview .strip','textContent'),'—WEDFR');
+    assert.equal(await count('#profiles [data-state=missing]'),recipients);
+    assert.match(await dom('#step4 .authorKeys','textContent'),/Q W E R Группы\s*D Позиция камеры\s*F Все остальные юниты/);
+    assert.equal(await count('#step4 input[type=checkbox]'),0);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#castPreset option'),o=>o.value)"),['press','release','cast','custom']);
+    assert.equal(await dom('#customCast','hidden'),true);
+    assert.match(await dom('#transferLead','innerText'),/шаблон для героев без личного профиля/);
+    await click('#transfer');
+    assert.ok(await hit('#profiles [data-hero=abaddon]'));
+    // T71: the original assignments survive until the last new profile is filled.
+    assert.equal(await dom('#step4','dataset.phase'),'copy');
+    assert.equal(await dom('#sharedKeys','textContent'),'—WEDFR');
+    assert.equal(await count('#profiles [data-state=missing]'),recipients);
+    if(!separate&&(width===1366||width===360)){
+      assert.equal(await dom('#transferPreview','getAnimations({subtree:true}).length'),6);
+      await wait('#step4',"dataset.phase==='profiles'");
+      const pending=await count('#profiles [data-state=missing]');
+      assert.ok(pending>0&&pending<recipients);
+      assert.equal(await dom('#sharedKeys','textContent'),'—WEDFR');
+      for(const id of ['chen','dragon_knight']){
+        assert.equal(await dom('#profiles [data-hero='+id+']','getAnimations().length'),0);
+      }
+      await wait('#step4',"dataset.phase==='clear'");
+      assert.equal(await count('#profiles [data-state=missing]'),0);
+      await wait('#step4',"dataset.phase===undefined");
+    }else{
+      await click('#transfer');
+      assert.equal(await count('#step4[data-phase]'),0);
+      assert.equal(await count('#profiles [data-state=missing]'),recipients);
+      assert.equal(await dom('#sharedKeys','textContent'),'—WEDFR');
+      await click('#transfer');
+      await click('#profiles [data-hero=lina]');
+    }
+    assert.equal(await count('#profiles[aria-busy]'),0);
+    assert.match(await dom('#transferLead','innerText'),/способности остались на своих клавишах/);
+    assert.equal(await dom('#transferPreview .strip','textContent'),'QWEDFR');
+    assert.equal(await dom('#sharedKeys','textContent'),'——————');
+    if(width===1366){
+      await click('#transfer');
+      await click('#profiles [data-hero=chen]');
+      await click('#transfer');
+      assert.equal(await dom('#transferPreview','getAnimations({subtree:true}).length'),0);
+      assert.equal(await dom('#transferPreview .strip','textContent'),'Alt+QWEDFR');
+      await click('#back');
+      await click(transferTab);
+      assert.equal(await count('#step4[data-phase]'),0);
+      assert.equal(await dom('#sharedKeys','textContent'),'——————');
+      await click('#transfer');
+      await click('#profiles [data-hero=lina]');
+      await click('#transfer');
+    }
+    for(const [value,mark] of [['release','↑'],['cast','К']]){
+      await evaluate(`(()=>{const preset=document.getElementById('castPreset');preset.value='${value}';preset.dispatchEvent(new Event('change'))})()`);
+      assert.equal(await dom('#next','disabled'),true);
+      assert.equal(await count('#step4[data-phase]'),0);
+      assert.equal(await count('#profiles [data-state=missing]'),recipients);
+      assert.equal(await dom('#sharedKeys','textContent'),'—WEDFR');
+      await click('#transfer');
+      await click('#profiles [data-hero=lina]');
+      assert.equal(await dom('#sharedKeys','textContent'),'——————');
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('#transferPreview kbd'),k=>k.dataset.mode).join('')"),mark.repeat(6));
+    }
+    await evaluate("(()=>{const s=document.getElementById('castPreset');s.value='custom';s.dispatchEvent(new Event('change'))})()");
+    await check(4);
+    assert.equal(await dom('#customCast','hidden'),false);
+    assert.equal(await count('#castGrid input:checked'),6);
+    await click('#castGrid input[name=slot0][value=release]');
+    await click('#castGrid input[name=slot1][value=cast]');
+    await click('#castGrid input[name=slot5][value=cast]');
+    await click('#transfer');
+    await click('#profiles [data-hero=lina]');
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('#transferPreview kbd'),k=>k.dataset.mode).join('')"),'↑К↓↓↓К');
+    assert.equal(await dom('#sharedKeys','textContent'),'——————');
+    await check(4);
+    assert.equal(await count('#profiles [data-state=bound]'),recipients+1);
+    assert.equal(await dom('#profiles [data-hero=chen] span','textContent'),'Alt+Q');
+    assert.ok((await dom('#transferStatus','innerText')).includes(String(recipients)));
+    assert.match(await dom('#next','innerText'),/Существа/);
+    await click('#next');
+    await check(5);
+    assert.equal(await count('#units .unitHead svg use'),2);
+    assert.equal(await count('#units .abilityBar > *'),12);
+    assert.equal(await count('#units .activeSlot.actionCue'),2);
+    assert.equal(await dom(centaur+' .unitMessage kbd:last-child','textContent'),'C');
+    assert.equal(await dom(courier+' .unitMessage kbd:last-child','textContent'),'Z');
+    assert.equal(await count('#step5 .authorKeys, #usedKeys'),0);
+    for(const [key,name] of [['S','Остановка'],['F1','Выбор героя']]){
+      await chooseKey(courier,key);
+      assert.ok((await dom(courier+' .unitMessage','textContent')).includes(name));
+      assert.equal(await dom('#next','disabled'),true);
+      assert.equal(await dom('#result','textContent'),'');
+    }
+    await chooseKey(courier,'A');
+    assert.match(await dom(courier+' .unitMessage','textContent'),/Атака.*Обе записи/);
+    await click(courier+' .resetSlot');
+    assert.match(await dom(centaur+' .route','innerText'),/Способность/);
+    await chooseKey(centaur,'Escape');
+    assert.equal(await dom(centaur+' kbd','innerText'),'Q');
+    await chooseKey(centaur,'C');
+    assert.equal(await count('#units .activeSlot.actionCue'),1);
+    assert.equal(await dom(centaur+' kbd','innerText'),'C');
+    assert.match(await dom(centaur+' .route','innerText'),/Выбор группы 1/);
+    assert.match(await dom(courier+' .route','innerText'),/Способность/);
+    assert.equal(await dom('#next','disabled'),true);
+    await chooseKey(courier,width<500?'mobile':'Z');
+    assert.equal(await dom('#next','disabled'),false);
+    await chooseKey(centaur,'X');
+    assert.match(await dom(centaur+' .unitMessage','innerText'),/Предмет 1.*Обе записи/);
+    assert.equal(await dom('#next','disabled'),false);
+    await chooseKey(centaur,'A');
+    assert.match(await dom(centaur+' .unitMessage','innerText'),/Атака/);
+    assert.equal(await dom('#next','disabled'),true);
+    assert.equal(await dom('#result','textContent'),'');
+    await chooseKey(centaur,'C');
+    await click('#next');
+    await check(6);
+    assert.match(await dom('#result','textContent'),/При отпускании · Обычный каст · При нажатии · При нажатии · При нажатии · Обычный каст/);
+    assert.match(await dom('#result','textContent'),/Группа 1QQ.*Chen.*Alt\+Q.*Dragon KnightQQ.*КентаврQC.*КурьерQZ/);
+    if(width===320){
+      await click('#open');
+      await until(()=>evaluate("location.pathname.endsWith('/index.html') && document.readyState==='complete'"),'finish in editor');
+      assert.equal(await dom('#file','value'),'');
+      await page('guide.html');
+      break;
+    }
+    await click('#back');
+    assert.equal(await dom(courier+' kbd','textContent'),'Z');
+    await click(centaur+' .resetSlot');
+    assert.equal(await dom('#chapters button:last-child','disabled'),true);
+    await chooseKey(centaur,'C');
+    await click('#back');
+    await click('#transfer');
+    await click('#transfer');
+    await click('#next');
+    assert.equal(await dom(courier+' kbd','textContent'),'Q');
+    await check(5);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await click('#reset');
+  assert.ok(await dom('#play svg','getBoundingClientRect().width'));
+  assert.equal(await dom('#play','getAnimations({subtree:true}).length'),0);
+  await click('#play');
+  assert.equal(await dom('#play svg','getBoundingClientRect().width'),0);
+  assert.equal(await dom('#capture','paused'),true);
+  assert.match(await dom('#playStatus','innerText'),/Breathe Fire/);
+  await click('#next');
+  await click('#assign');
+  assert.equal(await dom('#step2','getAnimations({subtree:true}).length'),0);
+  await keyQ();
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#affected .winner')).animationName"),'none');
+  await click(await dom('#separate','checked')?'#next':'#toManual');
+  await click('#configure');
+  await click('#next');
+  await click('#transfer');
+  await check(4);
+  assert.equal(await dom('#step4','getAnimations({subtree:true}).length'),0);
+  assert.equal(await dom('#sharedKeys','textContent'),'——————');
+  assert.equal(await dom('#transferPreview .strip','textContent'),'QWEDFR');
+  assert.equal(await dom('#transferCount','textContent'),'Новых профилей · '+recipients);
+  assert.equal(await dom('#open',"getAttribute('href')"),'index.html');
+  await click('.editor');
+  await until(()=>evaluate("location.pathname.endsWith('/index.html') && document.readyState==='complete'"),'return to editor');
+  assert.equal(await dom('#file','value'),'');
 }
 
 async function main() {
@@ -324,7 +759,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56, T62: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit transfers, blocking, guide and narrow layout passed.');
+    console.log('T55–T56, T62, T65: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit transfers, blocking, interactive guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();

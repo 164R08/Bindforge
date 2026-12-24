@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Bindforge — мастерская раскладок</title>
   <link rel="stylesheet" href="type.css"><link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="actions.css">
 </head>
 <body>
 <header><b>◈ Bindforge</b><span>DOTA 2</span></header>
@@ -15,7 +16,7 @@
     <div class="portraits" aria-hidden="true"></div>
     <h2>Откройте настройки Dota 2</h2>
     <p>Выберите dotakeys_personal.lst, чтобы перенести назначения способностей в профили героев.</p>
-    <label class="cta">Открыть файл .lst<input id="file" type="file" accept=".lst"></label>
+    <label class="cta actionCue">Открыть файл .lst<input id="file" type="file" accept=".lst"></label>
     <a class="guideLink" href="guide.html">Зачем переносить назначения?</a>
     <span id="status" role="status"></span>
   </section>
@@ -23,10 +24,44 @@
     <div id="profileWarning" class="transferNotice" role="status" hidden></div>
     <section id="modeChoice" hidden>
       <h2>Какие назначения перенести?</h2>
+      <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+        <defs>
+          <g id="layoutMark" fill="currentColor">
+            <rect width="56" height="22" rx="4" fill-opacity=".12" stroke="currentColor"/>
+            <path d="M5 5h8v5H5zm10 0h8v5h-8zm10 0h8v5h-8zm10 0h8v5h-8zm10 0h6v5h-6zM5 12h8v5H5zm10 0h26v5H15zm28 0h8v5h-8z"/>
+          </g>
+          <g id="profileMark" fill="currentColor">
+            <circle cx="11" cy="7" r="5"/>
+            <path d="M1 22q0-9 10-9t10 9Z"/>
+          </g>
+          <path id="moveMark" d="M0 11h30m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/>
+        </defs>
+      </svg>
       <div class="choiceGrid">
-        <button id="chooseQuick"><strong>Героям без личного профиля</strong><span id="quickCount"></span></button>
-        <button id="chooseManual"><strong>Распределить героев вручную</strong><span>Своя раскладка для каждой группы героев</span></button>
-        <button id="chooseUnits"><strong>Только курьер и существа</strong><span>Освободить клавиши групп без изменения героев и общих настроек</span></button>
+        <button id="chooseQuick">
+          <svg viewBox="0 0 202 58" aria-hidden="true">
+            <use href="#layoutMark" x="1" y="18"/><use href="#moveMark" x="68" y="18"/>
+            <use href="#profileMark" x="110" y="18"/><use href="#profileMark" x="133" y="18"/><use href="#profileMark" x="156" y="18"/><use href="#profileMark" x="179" y="18"/>
+          </svg>
+          <strong>Героям без личного профиля</strong><span id="quickCount"></span>
+        </button>
+        <button id="chooseManual">
+          <svg viewBox="0 0 202 58" aria-hidden="true">
+            <g transform="translate(1 2)"><use href="#layoutMark"/><use href="#moveMark" x="67"/><use href="#profileMark" x="109"/><use href="#profileMark" x="132"/></g>
+            <g transform="translate(1 33)" color="#97cdbc"><use href="#layoutMark"/><use href="#moveMark" x="67"/><use href="#profileMark" x="109"/><use href="#profileMark" x="132"/></g>
+          </svg>
+          <strong>Распределить героев вручную</strong><span>Своя раскладка для каждой группы героев</span>
+        </button>
+        <button id="chooseUnits">
+          <svg viewBox="0 0 202 58" aria-hidden="true">
+            <path fill="#97cdbc" d="M24 24 0 10q3 19 18 23L6 32q6 9 18 10ZM42 24l24-14q-3 19-18 23l12-1q-6 9-18 10Z"/>
+            <path fill="currentColor" d="m18 25 15-8 15 8-15 8zm0 3 14 8v14l-14-8zm30 0-14 8v14l14-8z"/>
+            <g stroke="currentColor" fill="none" stroke-width="2"><rect x="80" y="14" width="30" height="30" rx="5"/><rect x="162" y="14" width="30" height="30" rx="5" stroke="#97cdbc"/></g>
+            <path fill="currentColor" d="M88 25h14v8H88Z"/><use href="#moveMark" x="121" y="18"/>
+            <path fill="#97cdbc" d="m177 21 8 8-8 8-8-8Z"/>
+          </svg>
+          <strong>Только курьер и существа</strong><span>Освободить клавиши групп без изменения героев и общих настроек</span>
+        </button>
       </div>
     </section>
     <div id="editing" data-mode="quick" data-pane="heroes">

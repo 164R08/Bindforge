@@ -193,6 +193,55 @@ test('T53: a deliberate Delete is distinct from an empty source, a newly ambiguo
   assert.equal(entries.find(n=>n.name==='AbilityPrimary1QuickCast').children[0].value,'Q');
 });
 
+test('T72: a second slot cannot take the same key across cast types, Alt is separate',async()=>{
+  const {run,load,element}=createEditor();
+  const source='"KeyBindings" { "Keys" { "AbilityPrimary1" {} "AbilityPrimary2" { "Key" "w" } "AbilityUltimateQuickCast" { "Key" "PGUP" } } }';
+  await load('keys.lst',async()=>new TextEncoder().encode(source));
+  element('chooseQuick').onclick();
+  const original=run('JSON.stringify(quickSet.entries)');
+  for(const key of ['W','PAGEUP'])for(const variant of ['','QuickCast']){
+    run(`assignKey(quickSet,'Primary1','${variant}','${key}','')`);
+    assert.equal(run('JSON.stringify(quickSet.entries)'),original);
+  }
+  run("assignKey(quickSet,'Primary1','','W','ALT')");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,false,element('outcome').textContent);
+  assert.equal(run("readBindings(exportText).templates.get('axe').map(combo).join(',')"),'ALT+W,W,PAGEUP');
+});
+
+test('T72: a retained recipient key blocks a new overlap after a sparse transfer',async()=>{
+  const {run,load,element}=createEditor();
+  const source='"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "Q" } "AbilityPrimary2QuickCast" { "Key" "W" } } '
+    + '"Units" { "npc_dota_hero_chen" { "AbilityPrimary1" { "Key" "w" } } } }';
+  await load('sparse.lst',async()=>new TextEncoder().encode(source));
+  element('chooseQuick').onclick();
+  run("applySource(quickSet,'chen')");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  assert.equal(run('exportText'),undefined);
+  assert.match(element('outcome').textContent,/Axe.*W.*Слот 1.*Слот 2.*Quick Cast/);
+  element('back').onclick();
+  run("assignKey(quickSet,'Primary1','','E','')");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,false);
+  assert.equal(run("readBindings(exportText).templates.get('axe').map(combo).join(',')"),'E,W');
+});
+
+test('T72: pre-existing overlaps are preserved, adding a third binding is blocked',async()=>{
+  const {run,load,element}=createEditor();
+  const source='"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "W" } "AbilityPrimary2" { "Key" "W" } } }';
+  await load('existing.lst',async()=>new TextEncoder().encode(source));
+  element('chooseQuick').onclick();
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,false);
+  assert.equal(run("readBindings(exportText).templates.get('axe').map(combo).join(',')"),'W,W');
+  element('back').onclick();
+  run("updateEntry(quickSet,'AbilityUltimate',{Key:'W'})");
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  assert.match(element('outcome').textContent,/Слот 6/);
+});
+
 test('T55: a late backup check cannot confirm a different import, invalid UTF-8 invalidates both copies',async()=>{
   const {run,load,element} = createEditor();
   await load('a.lst',async()=>configuration('Q'));

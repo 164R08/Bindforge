@@ -4,6 +4,41 @@
 // UnitAliases) and npc_units.txt identify contexts, not inheritance or priority.
 const UnitTransfer = ((ability, normalize) => {
   const groupKeys = [...'QWERDF'];
+  // Names in cfg/dotakeys.lst describe commands. Their keys come from the file.
+  const commandLabels=new Map(Object.entries({
+    HeroAttack:'Атака', HeroMove:'Перемещение', HeroMoveDirection:'Движение в заданном направлении',
+    HeroStop:'Остановка', HeroHold:'Удержание позиции', HeroPatrol:'Патрулирование',
+    HeroSelect:'Выбор героя', SelectAll:'Выбор всех юнитов', SelectAllOthers:'Выбор всех остальных юнитов',
+    ControlGroupCycle:'Следующий юнит', ControlGroupCyclePrev:'Предыдущий юнит',
+    CourierSelect:'Выбор курьера', CourierDeliver:'Доставка предметов', CourierBurst:'Ускорение курьера',
+    CourierShield:'Щит курьера', CameraGrip:'Захват камеры', CameraYawGrip:'Поворот камеры',
+    CameraUp:'Камера вверх', CameraDown:'Камера вниз', CameraLeft:'Камера влево', CameraRight:'Камера вправо',
+    CameraZoomIn:'Приближение камеры', CameraZoomOut:'Отдаление камеры',
+    ChatVoiceParty:'Голосовой чат группы', ChatVoiceTeam:'Голосовой чат команды',
+    ActivateGlyph:'Глиф укрепления', ActivateRadar:'Сканирование', ShopToggle:'Открытие магазина',
+    FilterHero:'Фильтр целей · герои', FilterNonHero:'Фильтр целей · прочие юниты',
+    FilterEnemy:'Фильтр целей · противники', FilterAlly:'Фильтр целей · союзники',
+    LearnAbilities:'Изучение способности', InventoryNeutral:'Нейтральный предмет', InventoryTP:'Телепортация',
+    DotaAlt:'Клавиша Alt', ToggleAutoattack:'Переключение автоатаки'
+  }));
+  function commandLabel(name){
+    if(commandLabels.has(name))return commandLabels.get(name);
+    const numbered=/^(ControlGroup|CameraSavedPosition|SelectAlly)(\d+)$/.exec(name);
+    if(numbered)return ({ControlGroup:'Выбор группы',CameraSavedPosition:'Позиция камеры',SelectAlly:'Выбор союзника'})[numbered[1]]+' '+numbered[2];
+    const item=inventory.exec(name);
+    if(item)return item[1]==='TP'?'Телепортация':item[1]==='Neutral'?'Нейтральный предмет':'Предмет '+item[1];
+    const slot=ability.exec(name);
+    if(slot)return 'Способность '+(['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate'].indexOf(slot[1])+1)+' · '+(slot[2]||'Cast');
+    return name;
+  }
+  const gameplay=name=>!/^(ShopSlot|ShopTab|Spectator)/i.test(name);
+  const inventory=/^(?:Item|Inventory)([1-6]|TP|Neutral)(?:QuickCast|AutoCast|QuickAutoCast)?$/;
+  // These observations concern a selected courier or Centaur only. Never
+  // assume the same for All Units or units with inventories (e.g. Spirit Bear).
+  function contextual(id,name){
+    if(id==='courier'&&(name==='HeroAttack'||name==='ControlGroupCycle'))return true;
+    return (id==='courier'||id==='neutral_centaur_khan')&&inventory.test(name);
+  }
   const destinations = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
     'MOUSE1','MOUSE2','MOUSE3','MOUSE4','MOUSE5','MWHEELUP','MWHEELDOWN',
     ...Array.from({length:12},(_,i)=>'F'+(i+1)),
@@ -128,8 +163,27 @@ const UnitTransfer = ((ability, normalize) => {
     const {units,commands,ambiguous}=scan(data);
     const errors=[], warnings=[], moves=[], replacements=new Map();
     const pending=new Set(choices.keys());
-    const reserved=new Set([...commands.filter(c=>c.group).map(c=>c.key), ...selected]);
     const globals=commands.filter(c=>!released.has(c.name));
+    // Both the destination picker and export check use the final, post-move bindings.
+    function conflicts(unit,row,to){
+      const found=[];
+      for(const c of commands){
+        if(c.group&&c.key===to)found.push({label:commandLabel(c.name),reason:'Клавиша занята группой · Keys/'+c.name+'.'});
+      }
+      if(!found.length&&selected.has(to))found.push({label:'Планируемая группа',reason:'Клавиша занята группой или выбрана для неё.'});
+      for(const other of unit.bindings){
+        if(other!==row&&other.to===to)found.push({label:commandLabel(other.entry.name),reason:'В этом профиле уже назначено '+other.entry.name+'.'});
+      }
+      for(const c of globals){
+        if(!c.group&&c.key===to&&gameplay(c.name))found.push({
+          label:commandLabel(c.name),optional:contextual(unit.id,c.name),reason:'Занято общей командой Keys/'+c.name+'.'
+        });
+      }
+      for(const c of ambiguous){
+        if(c.key===to.replace(/^ALT\+/,''))found.push({label:'Проверьте '+commandLabel(c.name),reason:'Неоднозначное назначение Keys/'+c.name+'. Выберите другую клавишу.'});
+      }
+      return found;
+    }
     for (const key of selected) {
       if (!groupKeys.includes(key)) errors.push('Неизвестная клавиша группы: '+key);
       for (const c of ambiguous) {
@@ -166,13 +220,16 @@ const UnitTransfer = ((ability, normalize) => {
     for (const unit of units) {
       const changed=unit.bindings.filter(row=>row.to!==row.key);
       for (const row of changed) {
-        const collision=unit.bindings.find(other=>other!==row && other.to===row.to);
-        const command=globals.find(c=>c.key===row.to && !c.group && !/^(ShopSlot|ShopTab|Spectator)/i.test(c.name));
-        const unclear=ambiguous.find(c=>c.key===row.to.replace(/^ALT\+/,''));
-        if (reserved.has(row.to)) row.error='Клавиша занята группой или выбрана для неё.';
-        else if (collision) row.error='В этом профиле уже назначено '+collision.entry.name+'.';
-        else if (command) row.error='Занято общей командой Keys/'+command.name+'.';
-        else if (unclear) row.error='Неоднозначное назначение Keys/'+unclear.name+'. Выберите другую клавишу.';
+        const issues=conflicts(unit,row,row.to);
+        const matches=issues.filter(m=>!m.optional);
+        if(matches.length){
+          row.occupied=matches.map(m=>m.label).join(', ');
+          row.error=row.occupied+' · '+matches[0].reason;
+        }else if(issues.length){
+          row.shared=issues.map(m=>m.label).join(', ');
+          row.advice=row.to+' · '+row.shared+'. Обе записи сохранятся. Проверьте способность и общую команду при смене выделения.';
+          warnings.push(row.advice);
+        }
         if (row.error) errors.push(unit.title+' · '+row.to+' — '+row.error);
         else if (row.to.startsWith('ALT+')) warnings.push('Если у способности есть AutoCast, проверьте его и новое сочетание с Alt в тренировке.');
         for (const other of units) {
@@ -183,10 +240,10 @@ const UnitTransfer = ((ability, normalize) => {
       }
       if (changed.length) replacements.set(unit.node,rewrite(data,unit,changed));
     }
-    return {units,commands,errors,warnings,moves,replacements};
+    return {units,commands,errors,warnings,moves,replacements,conflicts};
   }
 
-  return {groupKeys,destinations,combination,scan,plan};
+  return {groupKeys,destinations,combination,scan,plan,commandLabel,gameplay};
 })(typeof module==='undefined' ? abilityName : require('./transfer.js').abilityName,
    typeof module==='undefined' ? normalizeKeyCode : require('./keyboard.js').normalizeKeyCode);
 

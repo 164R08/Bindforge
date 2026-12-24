@@ -113,7 +113,7 @@ function mergeBinding(data, prior, incoming) {
   if (!hasKey(incoming) && !incoming.cleared) return prior;
   const fields = hasKey(incoming) && bindingValue(incoming,'Mode') !== undefined
     ? bindingFields : ['Key','Modifier'];
-  const children = [...prior.children], edits = [];
+  const children = [...prior.children], edits = [], additions = [];
   for (const name of fields) {
     const index = children.findIndex(node => node.name === name);
     const old = children[index];
@@ -126,9 +126,11 @@ function mergeBinding(data, prior, incoming) {
       else children[index] = {name,value};
     } else {
       children.push({name,value});
-      edits.push([prior.close-prior.start,prior.close-prior.start,' '+replacement+' ']);
+      additions.push(replacement);
     }
   }
+  // Insert new fields together so the written order matches the verified plan.
+  if (additions.length) edits.push([prior.close-prior.start,prior.close-prior.start,' '+additions.join(' ')+' ']);
   if (!edits.length) return prior;
   return {name:prior.name, children, raw:applyEdits(data.source.slice(prior.start,prior.end),edits)};
 }

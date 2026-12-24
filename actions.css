@@ -1,0 +1,16 @@
+/* A teaching pointer never receives input or replaces the control's label. */
+.actionCue{position:relative}
+.actionCue::after{
+  content:"";position:absolute;z-index:2;right:2px;bottom:-6px;width:25px;height:29px;
+  pointer-events:none;filter:drop-shadow(0 2px 2px #09110dc9);
+  background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org/2000/svg' viewBox='0 0 26 30'%3E%3Cpath fill='%23fff2d6' stroke='%23231b12' stroke-width='1.8' stroke-linejoin='round' d='M9 27v-3L2 15c-1-2 1-4 3-3l3 3V4a2 2 0 0 1 4 0v7c0-3 4-3 4 0v1c0-3 4-3 4 0v1c0-2 4-2 4 1v5l-3 6v2Z'/%3E%3C/svg%3E");
+}
+.actionCue:is(:hover,:focus-within:not(button)):after{visibility:hidden}
+@media(prefers-reduced-motion:no-preference){
+  .actionCue::after{animation:pointToControl 1.65s ease-in-out 2}
+  @keyframes pointToControl{
+    0%,65%,100%{transform:none}
+    25%,46%{transform:translate(-3px,-6px)}
+    35%{transform:translate(-3px,-5px) scale(.8)}
+  }
+}

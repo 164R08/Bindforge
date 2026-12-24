@@ -25,6 +25,36 @@ function combo(parsed,path){
   return units.combination(parsed.units.children.find(n=>n.name===unit).children.find(n=>n.name===ability));
 }
 
+test('T67: occupied destinations describe the imported command and match export protection',()=>{
+  const cases=[
+    ['HeroStop','P','Остановка'],['HeroAttack','S','Атака'],['HeroHold','H','Удержание позиции'],
+    ['HeroSelect','F1','Выбор героя'],['ControlGroupCycle','TAB','Следующий юнит'],
+    ['ControlGroupCyclePrev','ALT+TAB','Предыдущий юнит'],['SelectAllOthers','F','Выбор всех остальных юнитов'],
+    ['CameraSavedPosition3','D','Позиция камеры 3'],['ControlGroup5','R','Выбор группы 5'],
+    ['Inventory3QuickCast','4','Предмет 3'],['ChatVoiceTeam','B','Голосовой чат команды']
+  ];
+  const records=cases.map(([name,key])=>'"'+name+'" { "Key" "'+key.replace('ALT+','')+'" '+(key.startsWith('ALT+')?'"Modifier" "alt"':'')+' }').join('\n');
+  const text=source.replace('"Item1"',records+'\n"Item1"');
+  const {review}=prepare([],'Q',text);
+  const unit=review.units.find(u=>u.id==='courier');
+  const row=unit.bindings.find(b=>b.path===courier);
+  const labels=key=>review.conflicts(unit,row,key).map(match=>match.label);
+  for(const [,key,title] of cases){
+    assert.deepEqual(labels(key),[title]);
+    const change=prepare([[wolf,key]],'Q',text);
+    assert.equal(change.review.moves[0].occupied,title);
+    assert.throws(change.build);
+  }
+  assert.deepEqual(labels('A'),[]);
+  assert.deepEqual(labels('ALT+S'),[]);
+  const moved=prepare([['npc_dota_courier/AbilityPrimary2QuickCast','Z']],'QW',text).review;
+  const changed=moved.units.find(u=>u.id==='courier');
+  assert.equal(moved.conflicts(changed,changed.bindings[0],'Z')[0].label,'Способность 2 · QuickCast');
+  const released=units.plan(readBindings(text),new Set(['Q']),new Map(),new Set(['AbilityPrimary2QuickCast']));
+  const creep=released.units.find(u=>u.id==='neutral_centaur_khan');
+  assert.deepEqual(released.conflicts(creep,creep.bindings[0],'W'),[]);
+});
+
 test('T57: scope by intended bare keys, distinguish global commands, Alt and AutoCast',()=>{
   const {review,build}=prepare([], 'QW');
   assert.equal(review.commands.find(c=>c.name==='ControlGroup2').key,'ALT+PAGEUP');
@@ -65,10 +95,10 @@ test('T58: units-only export changes only the requested tokens and round-trips e
   single.check(single.build());
 });
 
-test('T59: existing and planned groups, commands, items, same-profile collisions and unsafe input block export',()=>{
+test('T59: existing and planned groups, protected commands, same-profile collisions and unsafe input block export',()=>{
   for (const [to,pattern] of [
     ['ALT+PAGEUP',/группой/],['D',/группой/],['V',/AbilityPrimary3/],
-    ['F2',/CourierSelect/],['F3',/CourierDeliver/],['X',/Item1/],
+    ['F2',/CourierSelect/],['F3',/CourierDeliver/],
     ['ALT+Q',/AutoCast/],['W',/AbilityPrimary2QuickCast/],['',/Недопустимая/],
     ['Z" "Key" "R',/Недопустимая/],['ALT+ALT+Q',/Недопустимая/]
   ]) assert.throws(prepare([[courier,to]],'QD').build,pattern);
@@ -92,6 +122,33 @@ test('T59: existing and planned groups, commands, items, same-profile collisions
   assert.ok(prepare([], 'Q',ctrl).review.warnings.some(w=>w.includes('CTRL+Q')&&w.includes('Курьер')));
   assert.throws(prepare([[courier,'Z']],'W').build,/Недоступная запись/);
   assert.throws(prepare([['npc_dota_hero_dragon_knight/AbilityPrimary1','Z']]).build,/Недоступная запись/);
+});
+
+test('T68: contextual overlaps preserve both records, never bypass another protected assignment',()=>{
+  const items=['Item1','Inventory1','Inventory2QuickCast','InventoryTP','InventoryTPQuickCast','InventoryNeutral'];
+  const courierOnly=['HeroAttack','ControlGroupCycle'];
+  const protectedNames=['HeroStop','ControlGroupCyclePrev','CameraGrip','SelectAll','SelectAllOthers','HeroSelect',
+    'ChatVoiceTeam','ChatVoiceParty','ActivateGlyph','ActivateRadar','ShopToggle','FilterHero','FilterNonHero','FilterAlly','FilterEnemy'];
+  for(const name of [...items,...courierOnly,...protectedNames]){
+    const text=source.replace('"Item1"','"'+name+'"');
+    for(const path of [courier,centaur,neutral,wolf]){
+      const {build,check,review}=prepare([[path,'X']],'Q',text);
+      const allowed=items.includes(name)&&[courier,centaur].includes(path)||courierOnly.includes(name)&&path===courier;
+      if(!allowed){
+        assert.throws(build,new RegExp(name));
+        continue;
+      }
+      assert.ok(review.moves[0].shared);
+      assert.ok(review.warnings.some(w=>w.includes('Обе записи')));
+      const out=build();
+      check(out);
+      assert.ok(out.includes('"'+name+'" { "Key" "X" }'));
+      assert.equal(combo(readBindings(out),path),'X');
+    }
+  }
+  const overlap=source.replace('"Item1"','"HeroStop" { "Key" "X" } "Item1"');
+  assert.throws(prepare([[courier,'X']],'Q',overlap).build,/HeroStop/);
+  assert.throws(prepare([[courier,'X']],'Q',source.replace('"Key" "V"','"Key" "X"')).build,/AbilityPrimary3/);
 });
 
 test('T60: unknown, malformed, repeated and overlapping alias profiles stay read-only and do not break others',()=>{

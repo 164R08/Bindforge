@@ -53,6 +53,16 @@ function edit(s,name,changes){
 }
 function assignKey(s,slot,variant,key,modifier){
  const name='Ability'+slot;
+ const combination=[modifier.toUpperCase(),normalizeKeyCode(key)].filter(Boolean).join('+');
+ const current=s.entries.find(entry=>entry.name===name+variant);
+ if(key&&(!current||UnitTransfer.combination(current)!==combination)){
+  const taken=s.entries.find(entry=>transferable(entry)&&abilityName.exec(entry.name)[1]!==slot
+    &&UnitTransfer.combination(entry)===combination);
+  if(taken){
+   render({rejected:{attempt:name+variant,owner:taken.name,key:combination}});
+   return;
+  }
+ }
  const other=s.entries.find(entry=>entry.name===(variant?name:name+'QuickCast'));
  if(!quickMode&&key&&other&&normalizeKeyCode(field(other,'Key'))===normalizeKeyCode(key)
     &&(field(other,'Modifier')||'').toUpperCase()===modifier.toUpperCase()){
@@ -60,7 +70,7 @@ function assignKey(s,slot,variant,key,modifier){
  }
  edit(s,name+variant,{Key:key,Modifier:key?modifier:''});
 }
-function capture(b,save){if(!loaded){$('file').click();return}b.textContent='Нажмите…';b.focus();b.onblur=render;
+function capture(b,save){if(!loaded){$('file').click();return}b.classList.add('listening');b.textContent='Нажмите…';b.focus();b.onblur=render;
  function finish(key,mod){b.onblur=null;b.onkeydown=null;b.onpointerdown=null;b.onwheel=null;save(key,mod)}
  b.onkeydown=e=>{e.preventDefault();if(e.key==='Escape'){b.onblur=null;render();return}if(['Alt','Shift','Control','Meta'].includes(e.key))return;
  const key=['Delete','Backspace'].includes(e.key)?'':capturedKeyCode(e.code);
@@ -212,7 +222,7 @@ $('choosePreviewHero').onclick=()=>{
  grid.querySelector('input').focus();
 };
 $('closeHeroDialog').onclick=()=>$('heroDialog').close();
-function render(){
+function render({rejected}={}){
  if(loaded&&!quickMode){
   const picker=$('picker');
   const query=pickerData===data?picker.querySelector('input')?.value:'';
@@ -246,6 +256,7 @@ function render(){
  const deck=E('div');
  deck.className='slots';
  const originals=sourceEntries(s.source);
+ const common=UnitTransfer.scan(data).commands.filter(c=>UnitTransfer.gameplay(c.name)&&!abilityName.test(c.name));
  for(const [index,slot] of slots.entries()){
   const cell=E('div');
   cell.className='slot';
@@ -253,6 +264,8 @@ function render(){
   heading.className='slotHeading';
   heading.append(E('small','Слот '+(index+1)));
   cell.append(heading);
+  const notes=E('div');
+  notes.className='slotNotes';
   for(const [suffix,cast] of castModes){
    const name='Ability'+slot+suffix;
    const entry=s.entries.find(n=>n.name===name);
@@ -260,24 +273,46 @@ function render(){
    const value=entry&&field(entry,'Key')?combo(entry):'';
    const row=E('div');
    row.className='slotBinding';
-   const key=button(value||'+ '+cast,()=>capture(key,(k,m)=>assignKey(s,slot,suffix,k,m)));
+   const key=button(value||'—',()=>capture(key,(k,m)=>assignKey(s,slot,suffix,k,m)));
    key.dataset.binding=name;
    key.className=value?(field(entry,'Modifier')?.toUpperCase()==='ALT'?'bindAlt':'bindMain'):'emptyBinding';
+   if(rejected?.owner===name)key.classList.add('occupiedKey');
+   if(rejected?.attempt===name){
+    key.classList.add('rejectedKey');
+    const warning=E('small',unitKeyLabel(rejected.key)+' уже занята. '+castLabel(rejected.owner));
+    warning.className='bindingConflict';
+    warning.id='bindingConflict';
+    warning.setAttribute('role','alert');
+    key.setAttribute('aria-describedby',warning.id);
+    notes.append(warning);
+   }
    key.setAttribute('aria-label','Слот '+(index+1)+' · '+cast+' · '+(value||'назначить'));
-   row.append(key);
-   if(value)row.append(E('small',cast));
+   key.title=(value?'Изменить':'Назначить')+' клавишу · '+cast;
+   row.append(key,E('small',cast));
    cell.append(row);
+   if(value){
+    const assigned=UnitTransfer.combination(entry);
+    const occupied=common.filter(c=>c.key===assigned).map(c=>UnitTransfer.commandLabel(c.name));
+    if(occupied.length){
+     const note=E('small',unitKeyLabel(assigned)+' · '+occupied.join(', ')+'. Способность может перекрыть команду.');
+     note.setAttribute('role','status');
+     note.className='slotRisk';
+     notes.append(note);
+    }
+   }
    const previous=original&&field(original,'Key')?combo(original):'';
    if(previous!==value){
-    const change=E('small',(previous||'Без клавиши')+' → '+(value||'Без клавиши'));
+    const change=E('small',cast+' · '+(previous||'Без клавиши')+' → '+(value||'Без клавиши'));
     change.className='slotChange';
-    cell.append(change);
+    notes.append(change);
    }
-   if(suffix && (value || entry))appendQuickCastControl(cell,s,name,entry,original,index+1);
+   if(suffix && (value || entry))appendQuickCastControl(notes,s,name,entry,original,index+1);
   }
+  cell.append(notes);
   deck.append(cell);
  }
  box.append(deck,E('p','Нажмите на клавишу для переназначения. Delete очищает её, Esc отменяет ввод. Пустое место в исходной раскладке сохраняет клавишу получателя.'));
+ appendCommandList(box,common,$('sets').querySelector('.commandList')?.open);
  if(!quickMode){
   const area=E('div');area.className='routing';
   const route=E('div');route.className='routeTabs';
@@ -294,8 +329,13 @@ function render(){
  $('sets').replaceChildren(box);
  updateSummary(transferPlan(data,activeSets(),roster,keepShared));
  preview();showStep()
+ if(rejected)$('sets').querySelector('.rejectedKey')?.focus({preventScroll:true});
 }
 const castModes=[['','Обычный каст'],['QuickCast','Quick Cast']];
+function castLabel(name){
+ const [,slot,suffix='']=abilityName.exec(name);
+ return 'Слот '+(slots.indexOf(slot)+1)+' · '+castModes.find(([mode])=>mode===suffix)[1];
+}
 function slotBindingLabels(entries,slot,suffix){
  const name='Ability'+slot+suffix;
  return entries.filter(entry=>entry.name===name&&field(entry,'Key')).map(entry=>{
@@ -353,10 +393,11 @@ function renderDeviceMap(shown,previewHero){
   bindings.get(code).push(entry);
  };
  for(const entry of data.keys.children){
-  if(entry.children&&!/^(ShopTab|ShopSlot|Spectator|Cam)/i.test(entry.name)&&!data.abilities.includes(entry))registerBinding(entry,false);
+  if(entry.children&&UnitTransfer.gameplay(entry.name)&&!data.abilities.includes(entry)&&
+    ['','ALT'].includes((field(entry,'Modifier')||'').toUpperCase()))registerBinding(entry,true);
  }
  for(const entry of shown.filter(transferable))registerBinding(entry,true);
- function cap(k,label=k){const c=E('span');c.append(E('b',label));c.className='cap';const hints=[];for(const mod of ['','ALT']){const ns=bindings.get(mod+k)||[];if(!ns.length)continue;c.classList.add(mod?'alternate':'ordinary');if(mod){const badge=E('span','Alt');badge.className='altLabel';c.append(badge)}hints.push((mod?'Alt+':'')+k+' · '+ns.map(n=>{const i=slots.findIndex(slot=>n.name.startsWith('Ability'+slot));if(i<0)return n.name;const quick=n.name.endsWith('QuickCast');const trigger=field(n,'Mode');return 'Слот '+(i+1)+' · '+(quick?'Quick Cast · '+(trigger==='1'?'при нажатии':trigger==='2'?'при отпускании':'режим из файла'):'Обычный каст')}).join(', '));const j=slots.findIndex(id=>ns.some(n=>n.name.startsWith('Ability'+id)));if(j<0)continue;const mark=E('em',String(j+1));mark.className=mod?'alt':'';c.append(mark);const im=abilityIcon(previewHero,j);if(!im)continue;im.className=mod?'alt':'';im.onload=()=>mark.hidden=true;im.onerror=()=>im.remove();c.append(im)}c.title=hints.join('\n');if(k==='SPACE')c.style.flex=5;return c}
+ function cap(k,label=k){const c=E('span');c.append(E('b',label));c.className='cap';const hints=[];for(const mod of ['','ALT']){const ns=bindings.get(mod+k)||[];if(!ns.length)continue;c.classList.add(mod?'alternate':'ordinary');if(mod){const badge=E('span','Alt');badge.className='altLabel';c.append(badge)}hints.push((mod?'Alt+':'')+k+' · '+ns.map(n=>{const i=slots.findIndex(slot=>n.name.startsWith('Ability'+slot));if(i<0)return UnitTransfer.commandLabel(n.name);const quick=n.name.endsWith('QuickCast');const trigger=field(n,'Mode');return 'Слот '+(i+1)+' · '+(quick?'Quick Cast · '+(trigger==='1'?'при нажатии':trigger==='2'?'при отпускании':'режим из файла'):'Обычный каст')}).join(', '));const j=slots.findIndex(id=>ns.some(n=>n.name.startsWith('Ability'+id)));if(j<0)continue;const mark=E('em',String(j+1));mark.className=mod?'alt':'';c.append(mark);const im=abilityIcon(previewHero,j);if(!im)continue;im.className=mod?'alt':'';im.onload=()=>mark.hidden=true;im.onerror=()=>im.remove();c.append(im)}c.title=hints.join('\n');if(k==='SPACE')c.style.flex=5;return c}
  $('map').replaceChildren(...KEY_ROWS.map(row=>{
   const line=E('div');line.className='row';
   for(const key of row){if(key.gap)continue;const tile=cap(normalizeKeyCode(key.id),key.id==='LIGHT'?'RGB':key.label);if(/^(ESCAPE|[LR](CTRL|WIN|SHIFT)|PRTSC|LIGHT|FN)$/.test(key.id))tile.classList.add('systemKey');tile.style.flex=String(key.gap||key.w||1);line.append(tile)}
@@ -381,6 +422,8 @@ $('file').onchange=async e=>{
  unitChoices.clear();
  unitsOnly=false;
  $('backupStatus').textContent='';
+ delete $('backupStatus').dataset.error;
+ $('checkBackup').classList.toggle('actionCue',false);
  $('profileWarning').replaceChildren();
  if($('sourceDialog').open)$('sourceDialog').close();
  exportText=undefined;
@@ -448,7 +491,8 @@ $('backup').onclick=()=>{
  if(!originalBytes)return;
  saveCopy(originalBytes,'dotakeys_personal.backup.lst');
  backupRead++;
- $('backupStatus').dataset.error='false';
+ delete $('backupStatus').dataset.error;
+ $('checkBackup').classList.add('actionCue');
  $('backupStatus').textContent='Оригинал передан браузеру. Для сверки выберите сохранённый файл.';
 };
 $('checkBackup').onclick=()=>$('backupFile').click();
@@ -458,6 +502,8 @@ $('backupFile').onchange=async e=>{
  e.target.value='';
  const read=++backupRead;
  const status=$('backupStatus');
+ delete status.dataset.error;
+ $('checkBackup').classList.toggle('actionCue',false);
  status.textContent='Сверяем файлы…';
  try{
   const bytes=new Uint8Array(await file.arrayBuffer());
@@ -588,7 +634,25 @@ function appendUnitBindingReview(host, parsed){
 }
 function unitKeyLabel(key){return key.replace(/^ALT\+/,'Alt+')}
 
-function unitDestination(row,title){
+function appendCommandList(host,commands,open=false){
+ if(!commands.length)return;
+ const details=E('details');
+ details.open=open;
+ details.className='commandList';
+ details.append(E('summary','Занятые клавиши · общие команды из файла'),
+   E('p','Проверьте, как вернуться к герою, остановить юнита и переключить выделение. В файле могут отсутствовать стандартные назначения игры.'));
+ const list=E('ul');
+ for(const {key,name} of commands){
+  const item=E('li');
+  item.title='Keys/'+name;
+  item.append(E('kbd',unitKeyLabel(key)),E('span',UnitTransfer.commandLabel(name)));
+  list.append(item);
+ }
+ details.append(list);
+ host.append(details);
+}
+
+function unitDestination(row,title,plan,unit){
  const select=E('select');
  select.id='unit-key-'+row.entry.start;
  select.dataset.path=row.path;
@@ -601,7 +665,9 @@ function unitDestination(row,title){
   options.label=prefix?'С Alt':'Без модификатора';
   for(const key of UnitTransfer.destinations){
    if(prefix+key===row.key)continue;
-   const option=E('option',unitKeyLabel(prefix+key));
+   const taken=plan.conflicts(unit,row,prefix+key);
+   const marker=taken.some(c=>!c.optional)?' · ⚠ ':' · проверить · ';
+   const option=E('option',unitKeyLabel(prefix+key)+(taken.length?marker+taken.map(c=>c.label).join(', '):''));
    option.value=prefix+key;
    options.append(option);
   }
@@ -618,7 +684,7 @@ function unitDestination(row,title){
  return select;
 }
 
-function showUnitPlan(plan){
+function showUnitPlan(plan,listOpen){
  const host=$('unitReview');
  const {commands,units,moves,errors,warnings}=plan;
  const warn=(parent,message)=>{
@@ -632,6 +698,13 @@ function showUnitPlan(plan){
  picker.setAttribute('role','group');
  picker.setAttribute('aria-label','Клавиши подконтрольных групп');
  host.replaceChildren(heading,E('p','Отметьте текущие или будущие клавиши групп. Выберите замену для каждой мешающей способности. Сами группы настраиваются в Dota 2.'),picker);
+ appendCommandList(host,commands.filter(c=>UnitTransfer.gameplay(c.name)&&!abilityName.test(c.name)),listOpen);
+ const help=E('details');
+ help.append(E('summary','Какие клавиши можно использовать повторно?'),
+  E('p','⚠ означает, что новая привязка блокирует экспорт. «Проверить» позволяет оставить обе команды. После переноса испытайте клавишу в тренировке за героя и за выбранного юнита.'),
+  E('p','Курьер и кентавр могут использовать клавишу предмета или телепорта героя. Для курьера можно также попробовать атаку или переход к следующему юниту. Сверьте назначение Tab в своём файле. Для других существ атака и переключение могут понадобиться.'),
+  E('p','Оставьте доступными остановку, выбор героя, групп и других юнитов, захват камеры, глиф, сканирование и голосовой чат. Вспомните про магазин и фильтры целей, например при подборе предмета под героем.'));
+ host.append(help);
  for(const key of UnitTransfer.groupKeys){
   const numbers=commands.filter(c=>c.group&&c.key===key).map(c=>c.name.slice(12));
   const tile=button('',()=>{
@@ -697,14 +770,23 @@ function showUnitPlan(plan){
    const trigger=row.type==='QuickCast'?(mode==='1'?' · нажатие':mode==='2'?' · отпускание':' · режим из файла'):'';
    const desc=E('div');
    desc.append(E('strong',label+trigger),E('small',row.entry.name));
-   line.append(desc,E('b',row.key+(row.to===row.key?'':' → '+unitKeyLabel(row.to))));
-   if(row.editable&&!unit.reason)line.append(unitDestination(row,unit.title+' · '+label));
+   const keys=E('b');
+   keys.append(E('kbd',unitKeyLabel(row.key)));
+   if(row.to!==row.key){
+    keys.append(' → ',E('kbd',unitKeyLabel(row.to)));
+    keys.className=row.error?'conflict':row.shared?'shared':'moved';
+   }
+   line.append(desc,keys);
+   if(row.editable&&!unit.reason)line.append(unitDestination(row,unit.title+' · '+label,plan,unit));
    else line.append(E('span','Только просмотр'));
    card.append(line);
    if(row.error){
-    const alert=E('p',row.error);
+    const alert=E('p',unitKeyLabel(row.to)+' · '+row.occupied+'. При выборе этого юнита команда может стать недоступна с этой клавиши. Выберите другую клавишу.');
+    alert.setAttribute('role','alert');
     alert.className='unitError';
     card.append(alert);
+   }else if(row.shared){
+    warn(card,row.advice);
    }
    if(row.to===row.key)remaining++;
   }
@@ -718,7 +800,7 @@ function showUnitPlan(plan){
  }
  status.textContent='Выбрано замен: '+moves.length+' · Останется совпадений у юнитов: '+remaining+'.';
  if(remaining)warn(host,'При сохранённом совпадении клавиша может применить способность вместо выбора группы.');
- for(const message of new Set(warnings))warn(host,message);
+ for(const message of new Set(warnings))if(!moves.some(row=>row.advice===message))warn(host,message);
  host.append(E('p','Проверяются только явные записи файла. Отдельно проверьте назначение группы через Ctrl и переключение с каждого юнита.'));
  if(errors.length)status.textContent+=' Исправьте ошибки перед скачиванием.';
 }
@@ -763,23 +845,21 @@ function showSharedBindings(plan){
   }
  }
 }
-// A sparse source can leave the other mode on the same combination.
-// Do not silently drop either binding or introduce an ambiguous pair.
+// A sparse source can retain a recipient's binding in another slot or cast mode.
+// Compare pairs per hero so unchanged overlaps in the input stay untouched.
 function checkCastPairs(plan){
- function pair(entries,slot){
-  const keys=castModes.map(([suffix])=>{
-   const entry=entries.find(n=>n.name==='Ability'+slot+suffix);
-   return entry&&field(entry,'Key')?combo(entry).toUpperCase():'';
-  });
-  return keys[0]===keys[1]?keys[0]:'';
- }
  for(const [id,entries] of plan.entries){
-  const before=data.templates.get(id)??data.abilities;
-  for(const [index,slot] of slots.entries()){
-   const key=pair(entries,slot);
-   if(key&&key!==pair(before,slot)){
-    throw Error(nameOf(id)+', слот '+(index+1)+'. После переноса '+key+' совпадает у обычного каста и Quick Cast. Задайте разные сочетания или явно очистите один вариант.');
-   }
+  const before=sourceEntries(id);
+  const seen=new Map();
+  for(const entry of entries){
+   if(!transferable(entry))continue;
+   const key=UnitTransfer.combination(entry);
+   if(!key)continue;
+   const first=seen.get(key);
+   if(!first){seen.set(key,entry.name);continue}
+   if([first,entry.name].every(name=>before.some(old=>old.name===name&&UnitTransfer.combination(old)===key)))continue;
+   throw Error(nameOf(id)+'. После переноса совпадает клавиша '+unitKeyLabel(key)+' ('+
+    castLabel(first)+' и '+castLabel(entry.name)+'). Задайте разные сочетания или явно очистите один вариант.');
   }
  }
 }
@@ -789,13 +869,14 @@ function renderExportReview(){
  host.replaceChildren();
  $('sharedReview').replaceChildren();
  $('sharedReview').hidden=unitsOnly;
+ const listOpen=$('unitReview').querySelector('.commandList')?.open;
  $('unitReview').replaceChildren();
  download.disabled=true;
  exportText=undefined;
  try{
   const plan=unitsOnly?unitOnlyPlan(data):transferPlan(data,activeSets(),roster,keepShared);
   plan.unitPlan=UnitTransfer.plan(data,unitKeys,unitChoices,plan.released);
-  showUnitPlan(plan.unitPlan);
+  showUnitPlan(plan.unitPlan,listOpen);
   if(unitsOnly){
    $('summary').textContent='Только курьер и существа. Профили героев, общие настройки и группы останутся без изменений.';
    if(!plan.unitPlan.errors.length&&!plan.unitPlan.moves.length){

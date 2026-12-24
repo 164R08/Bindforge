@@ -26,6 +26,11 @@ body{background-color:#10151d;background-image:linear-gradient(110deg,transparen
 @media(max-width:1050px){.editLayout{display:block}.editRail{position:static;max-height:none;overflow:visible}.editRail .slots{grid-template-columns:repeat(6,minmax(0,1fr))}#review{margin-top:16px}}@media(max-width:600px){.editRail .slots{grid-template-columns:repeat(3,minmax(0,1fr))}.heroLine{flex-wrap:wrap}}
 
 .slotChange{grid-column:1/-1;color:#e3c9a2;font-size:12px;text-align:center;overflow-wrap:anywhere}
+#sets .slotRisk{display:block;grid-column:1/-1;overflow-wrap:anywhere;color:#ffc19b;font-size:12px;line-height:1.4;letter-spacing:normal}
+.commandList{margin-top:12px;overflow-wrap:anywhere}
+.commandList ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:7px 14px;padding:0;list-style:none}
+.commandList li{display:flex;align-items:center;gap:8px;font-size:14px;min-width:0}
+.commandList kbd{border:1px solid #637572;border-radius:4px;padding:2px 6px;color:#ffe1a8;background:#18211e}
 #picker [data-preview-hero][aria-pressed=true]{outline:2px solid #e3c9a2;outline-offset:1px}
 #editNext:not([hidden]){display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
 #editSummary{margin:0;color:#c7c7c2;font-size:14px}
@@ -130,7 +135,13 @@ body>header b{font-size:21px;color:#eee9d9}
 #upload p{max-width:40ch}
 #modeChoice,.finish{background:#1b2223;border:0;border-top:2px solid #c0ae84;padding:clamp(22px,3vw,40px);border-radius:3px}
 .choiceGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:22px}
-.choiceGrid button{display:grid;gap:10px;padding:24px;text-align:left;background:#273130;border:1px solid #505e57}
+.choiceGrid button{display:grid;align-content:start;gap:10px;padding:24px;text-align:left;background:#273130;border:1px solid #505e57}
+.choiceGrid svg{width:min(100%,184px);height:54px;color:#edcf94;margin-bottom:6px}
+.choiceGrid button:is(:hover,:focus-visible){background:#323c36;border-color:#edcf94}
+@media(max-width:850px){
+ .choiceGrid button{padding:14px;gap:5px}
+ .choiceGrid svg{width:128px;height:38px;margin:0}
+}
 .choiceGrid strong{font-size:clamp(16px,2vw,22px);color:#fff3d4}
 .choiceGrid span{color:#c1cac2}
 .editLayout{--panel:#1b2223;--panel-line:#39433e;--accent:#ecd39b}
@@ -279,8 +290,26 @@ body>header b{font-size:21px;color:#eee9d9}
 .slotHeading,.slotBinding{display:flex;align-items:center;gap:6px;min-width:0}
 .slotHeading{min-height:36px;margin-bottom:5px}
 .slotHeading img{width:34px;height:34px;border-radius:4px}
+.editRail .slot small{font:400 12px/1.35 'Golos Text',sans-serif;letter-spacing:normal}
 .slotBinding small{overflow-wrap:anywhere}
-#editing #sets .slot .emptyBinding{width:auto;min-height:32px;padding:3px;color:#bcc9bd;font-family:inherit;font-size:13px;line-height:1.2;border:0;background:transparent}
+.editRail .slot{align-content:start}
+.slotNotes small{display:block;margin-top:5px}
+@supports(grid-template-rows:subgrid){
+ .editRail .slot{grid-row:span 4;grid-template-rows:subgrid;row-gap:4px}
+ .slotNotes{grid-row:4;align-self:start}
+}
+.slotBinding+.slotBinding{margin-top:5px}
+#editing #sets .slot .slotBinding button{position:relative;min-width:0;flex:0 0 46%;padding:5px 3px}
+#editing #sets .slot .emptyBinding{border:1px dashed #90a698;background:#1f2725;color:#b5c3bb}
+#editing #sets .slotBinding button:is(.emptyBinding,:hover,:focus-visible):not(.listening)::after{
+ content:'';position:absolute;top:2px;right:2px;width:12px;height:12px;
+ background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 14l1-4 9-9 3 3-9 9z' fill='%23f8d59b'/%3E%3Cpath d='m10 3 3 3' stroke='%23222922'/%3E%3C/svg%3E");
+}
+#editing #sets .slot .slotBinding button.listening{flex:1;font-family:inherit;font-size:12px;background:#ffe4ae;color:#17221e;border:1px solid #fff4d8}
+.slotBinding:has(.listening) small{display:none}
+#editing #sets .slotBinding .occupiedKey{background:#4b3923;border-color:#efc384;color:#ffe1a3}
+#editing #sets .slotBinding .rejectedKey{background:#4f2924;border-color:#f8a18e;outline-color:#f8a18e}
+#editing #sets .bindingConflict{color:#ffb5a2;font-size:13px;letter-spacing:normal;line-height:1.4;text-align:left;overflow-wrap:anywhere}
 #previewPortrait{width:72px;border-radius:5px}
 #detail{flex:1}
 @media(min-width:851px){
@@ -314,6 +343,10 @@ body>header b{font-size:21px;color:#eee9d9}
 .savePanel h3,#sharedReview h3{margin:0 0 6px}
 .savePanel p,#sharedReview p{margin:6px 0}
 .savePanel button{margin:10px 4px 0 0;white-space:normal;max-width:100%}
+#checkBackup.actionCue,#upload .actionCue{padding-right:32px}
+#backupStatus[data-error=false]{color:#b4edc1}
+#backupStatus[data-error=false]::before{content:'✓ ';font-weight:700}
+#backupStatus[data-error=true]::before{content:'⚠ '}
 #backupStatus[data-error=true],#outcome[data-error=true]{color:#f5bd9f}
 .restoreHelp{border-top:1px solid #43504b;padding-top:14px}
 .restoreHelp li{margin:8px 0}
@@ -332,6 +365,9 @@ body>header b{font-size:21px;color:#eee9d9}
 .unitCard code,.unitMove small{display:block;color:#a8bbae;font-size:13px}
 .unitMove{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,auto) minmax(140px,190px);gap:12px;align-items:center;margin-top:12px;padding:12px 0;border-top:1px solid #42524c}
 .unitMove b{color:#f3dda2}
+.unitMove kbd{display:inline-block;padding:3px 6px;border:1px solid #998d6f;border-bottom-width:3px;border-radius:4px;background:#393629;font:600 14px/1.3 'Golos Text',sans-serif}
+.unitMove .moved kbd:last-child{background:#1c4333;border-color:#86bd93;color:#beffcf}
+.unitMove .conflict kbd:last-child{background:#582820;border-color:#ef977c;color:#ffe4d7}
 .unitMove select{width:100%;min-width:0;background:#18211e;border-color:#60756a;color:#f0f3ed}
 .unitMove select[aria-invalid=true]{border-color:#f5ab90}
 #unitReview .unitError,#unitReview .unitWarning{color:#ffc19b}
