@@ -24,13 +24,13 @@ function createEditor() {
     return elements.get(id);
   };
   const editor = vm.createContext({
-    TextDecoder,
+    TextDecoder,Blob,
     roster: ['axe', 'chen'],
     abilitiesByHero: {},
     document: { getElementById, createElement: element, querySelectorAll: () => [] }
   });
   const run = script => vm.runInContext(script, editor);
-  for (const file of ['keyboard.js', 'transfer.js', 'unit-transfer.js', 'app.js']) {
+  for (const file of ['keyboard.js', 'transfer.js', 'unit-transfer.js', 'templates.js', 'app.js']) {
     run(fs.readFileSync(require.resolve('../' + file), 'utf8'));
   }
   const load = (name, read) => getElementById('file').onchange({
@@ -305,6 +305,138 @@ test('T89: group selection, stop, attack, hero selection, cycling and camera war
     assert.ok(risks[0].text.includes(label));
     assert.equal(risks[0].level,key==='Q'?'groupInfo':'commandRisk');
   }
+});
+
+test('T91: adding Alt and changing cast keep the original and the other template intact',async()=>{
+  const {run}=await sprint18();
+  const start=run('JSON.stringify(quickSet.entries)');
+  run("const group=make(quickSet.entries);const bulk=action=>LayoutTemplates.bulk(group.entries,action).entries");
+  run("group.entries=bulk('alt')");
+  const bindings=()=>run('group.entries.filter(n=>transferable(n)&&hasKey(n)).map(combo).sort().join()');
+  assert.equal(bindings(),'ALT+E,ALT+Q,ALT+R,ALT+W');
+  run("group.entries=bulk('press')");
+  for(const [action,mode] of [['press','1'],['release','2']]){
+    if(action==='release')run("group.entries=bulk('release')");
+    assert.equal(run("group.entries.filter(n=>n.name.endsWith('QuickCast')).map(n=>field(n,'Mode')).join()"),Array(4).fill(mode).join());
+    assert.equal(bindings(),'ALT+E,ALT+Q,ALT+R,ALT+W');
+  }
+  run("group.entries=bulk('cast');group.entries=bulk('plain')");
+  assert.equal(bindings(),'E,Q,R,W');
+  assert.equal(run("group.entries.some(n=>n.name.endsWith('QuickCast')&&hasKey(n))"),false);
+  assert.equal(run("group.entries.find(n=>n.name.includes('AutoCast'))===quickSet.entries.find(n=>n.name.includes('AutoCast'))"),true);
+  assert.equal(run("group.entries.some(n=>n.name.includes('Secondary'))"),false);
+  assert.equal(run('JSON.stringify(quickSet.entries)'),start);
+});
+
+test('T91: all six slots retain keys through JSON and a new input file keeps its own opaque records',async()=>{
+  const {run,element,load}=createEditor();
+  const keys=['Q','W','E','D','F','R'];
+  const records=['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate']
+    .map((slot,i)=>'"Ability'+slot+'" { "Key" "'+keys[i]+'" "Mode" "-1" }').join(' ');
+  const file=tag=>new TextEncoder().encode('"KeyBindings" { "Keys" { '+records+' "ControlGroup1" { "Key" "Q" } } "Units" { "npc_dota_hero_chen" { "AbilityPrimary1QuickCast" { "Key" "B" "Extra" "'+tag+'" } } } }');
+  await load('A.lst',async()=>file('old'));
+  element('chooseQuick').onclick();
+  const json=run(`
+    const alt=make(LayoutTemplates.bulk(quickSet.entries,'alt').entries);
+    alt.name='Микроконтроль';alt.targets.add('chen');
+    alt.entries=LayoutTemplates.bulk(alt.entries,'release').entries;
+    LayoutTemplates.stringify([alt],availableHeroes())
+  `);
+  assert.doesNotMatch(json,/old|Extra/);
+  await load('B.lst',async()=>file('new'));
+  element('chooseQuick').onclick();
+  run('quickSet=LayoutTemplates.parse('+JSON.stringify(json)+',availableHeroes())[0]');
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  const approve=element('personalReview').children.at(-1).children[0];
+  approve.checked=true;
+  approve.onchange();
+  assert.equal(element('download').disabled,false,element('outcome').textContent);
+  assert.match(run('exportText'),/"Extra" "new"/);
+  const after=run("readBindings(exportText).templates.get('chen').filter(n=>hasKey(n)).map(n=>[n.name,combo(n),field(n,'Mode')])");
+  assert.equal(after.length,6);
+  for(const [i,row] of after.entries()){
+    assert.match(row[0],/QuickCast$/);
+    assert.equal(row[1],'ALT+'+keys[i]);
+    assert.equal(row[2],'2');
+  }
+});
+
+test('T92: a bulk operation refuses ambiguous rows and new collisions atomically',async()=>{
+  const {run}=await sprint18();
+  run("updateEntry(quickSet,'AbilityPrimary2QuickCast',{Key:'X',Mode:'2'})");
+  const dual=run('JSON.stringify(quickSet.entries)');
+  for(const op of ['press','release','cast']){
+    assert.throws(()=>run("LayoutTemplates.bulk(quickSet.entries,'"+op+"')"),/Слот 2/);
+    assert.equal(run('JSON.stringify(quickSet.entries)'),dual);
+  }
+  run("updateEntry(quickSet,'AbilityPrimary2QuickCast',{Key:'q',Modifier:'alt'})");
+  const before=run('JSON.stringify(quickSet.entries)');
+  for(const op of ['alt','plain']){
+    assert.throws(()=>run("LayoutTemplates.bulk(quickSet.entries,'"+op+"')"),/повторяется/);
+    assert.equal(run('JSON.stringify(quickSet.entries)'),before);
+  }
+  run("updateEntry(quickSet,'AbilityPrimary2',{Key:'T',Modifier:'CTRL'})");
+  assert.throws(()=>run("LayoutTemplates.bulk(quickSet.entries,'alt')"),/CTRL/);
+});
+
+test('T93: a portable JSON snapshot round-trips moves, manual deletion and different personal overrides',async()=>{
+  const {run}=await sprint18();
+  run("quickSet.targets=new Set(['chen','dragon_knight']);assignKey(quickSet,'Primary1','','W','');assignKey(quickSet,'Ultimate','QuickCast','','')");
+  const saved=run('LayoutTemplates.stringify([quickSet],availableHeroes())');
+  assert.doesNotMatch(saved,/AutoCast|ChannelCancel|ControlGroup|start|source|raw|Extra/);
+  const json=JSON.parse(saved);
+  assert.equal(json.layouts[0].bindings.find(b=>b.binding==='AbilityPrimary2').displaced,'W');
+  assert.equal(json.layouts[0].bindings.find(b=>b.binding==='AbilityUltimateQuickCast').clear,true);
+  run('const restored=LayoutTemplates.parse('+JSON.stringify(saved)+',availableHeroes())');
+  assert.equal(run('LayoutTemplates.stringify(restored,availableHeroes())'),saved);
+  const check=sets=>run(`JSON.stringify([...transferPlan(data,${sets},roster).entries].map(([id,rows])=>[id,rows.map(r=>[r.name,combo(r),field(r,'Mode')])]))`);
+  assert.equal(check('restored'),check('[quickSet]'));
+  assert.equal(run("resultEntries(data,restored,'chen').find(n=>n.name==='AbilityPrimary2').children.find(n=>n.name==='Key').value"),'L');
+});
+
+test('T94: invalid JSON, unavailable recipients and unsafe bindings cannot replace templates',async()=>{
+  const {run}=await sprint18();
+  const saved=run('LayoutTemplates.stringify([quickSet],availableHeroes())');
+  const parse=text=>run('LayoutTemplates.parse('+JSON.stringify(text)+',availableHeroes())');
+  assert.throws(()=>parse('{'),/JSON/);
+  for(const change of [
+    d=>d.version=9,d=>d.format='other',d=>d.layouts=[],d=>d.layouts[0].name=' ',
+    d=>d.layouts.push({...d.layouts[0],name:' основной ',heroes:[]}),
+    d=>d.layouts[0].heroes=['missing'],d=>d.layouts[0].heroes=['chen','chen'],
+    d=>d.layouts[0].bindings.push(d.layouts[0].bindings[0]),
+    d=>d.layouts[0].bindings[0].binding='AbilityPrimary2AutoCast',
+    d=>d.layouts[0].bindings[0].binding='ControlGroup1',
+    d=>d.layouts[0].bindings[0].raw='comment',
+    d=>d.layouts[0].bindings[0].key='Q"\n"Other',
+    d=>d.layouts[0].bindings[0].key='UNKNOWN_KEY',
+    d=>d.layouts[0].bindings[0].mode='919',
+    d=>d.layouts[0].bindings[0].modifier='CTRL',
+    d=>d.layouts[0].bindings[0].mode={},
+    d=>d.layouts[0].bindings[0].clear=true,
+    d=>d.layouts[0].bindings[0].key='w'
+  ]){
+    const doc=JSON.parse(saved);
+    change(doc);
+    assert.throws(()=>parse(JSON.stringify(doc)));
+  }
+  run("data.excluded.set('chen',new Set(['AbilityPrimary1']))");
+  const doc=JSON.parse(saved);
+  doc.layouts[0].heroes=['chen'];
+  assert.throws(()=>parse(JSON.stringify(doc)),/недоступен/);
+  assert.equal(run('LayoutTemplates.stringify([quickSet],availableHeroes())'),saved);
+});
+
+test('T94: an older template read cannot replace a newer .lst import',async()=>{
+  const {run,element,load}=await sprint18();
+  const previous=Promise.withResolvers();
+  const pending=element('templateFile').onchange({target:{files:[{arrayBuffer:()=>previous.promise}]}});
+  await load('next.lst',async()=>configuration('B'));
+  previous.resolve(configuration('Q'));
+  await pending;
+  assert.equal(element('templateStatus').textContent,'');
+  assert.ok(!element('templateDialog').open);
+  assert.equal(run('combo(quickSet.entries[0])'),'B');
 });
 
 test('T55: a late backup check cannot confirm a different import, invalid UTF-8 invalidates both copies',async()=>{

@@ -50,7 +50,7 @@
             <g transform="translate(1 2)"><use href="#layoutMark"/><use href="#moveMark" x="67"/><use href="#profileMark" x="109"/><use href="#profileMark" x="132"/></g>
             <g transform="translate(1 33)" color="#97cdbc"><use href="#layoutMark"/><use href="#moveMark" x="67"/><use href="#profileMark" x="109"/><use href="#profileMark" x="132"/></g>
           </svg>
-          <strong>Распределить героев вручную</strong><span>Своя раскладка для каждой группы героев</span>
+          <strong>Распределить героев вручную</strong><span>Создайте шаблоны для разных героев или загрузите их из JSON</span>
         </button>
         <button id="chooseUnits">
           <svg viewBox="0 0 202 58" aria-hidden="true">
@@ -67,7 +67,15 @@
     <div id="editing" data-mode="quick" data-pane="heroes">
       <div class="editLayout">
         <div class="editorTop"><h2 id="modeTitle"></h2><p id="modeHint"></p><button id="change"></button></div>
-        <nav id="setBar" aria-label="Раскладки" hidden><div id="setTabs"></div><button id="add">＋ Раскладка</button></nav>
+        <nav id="setBar" aria-label="Шаблоны раскладок" hidden>
+          <div class="templateBar"><div id="setTabs"></div><button id="add">＋ Шаблон</button></div>
+          <div class="templateFiles">
+            <button id="saveTemplates" title="Скачать все шаблоны вместе со списками героев">Сохранить JSON</button>
+            <button id="loadTemplates">Загрузить JSON</button>
+            <input id="templateFile" type="file" accept=".json,application/json" hidden>
+          </div>
+          <div id="templateStatus" role="status"></div>
+        </nav>
         <div id="paneSwitch" aria-label="Панель редактора"><button id="showHeroes">Герои</button><button id="showKeys">Клавиши</button></div>
         <section id="recipientPanel" aria-labelledby="recipientTitle" hidden><h2 id="recipientTitle">Получатели</h2><div id="picker"></div></section>
         <div class="editRail">
@@ -132,5 +140,16 @@
     <button id="sourceReplace" type="button">Заменить назначения</button>
   </form>
 </dialog>
-<script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="unit-transfer.js"></script><script src="app.js"></script>
+<dialog id="templateDialog" aria-labelledby="templateTitle">
+  <form id="templateForm">
+    <h2 id="templateTitle"></h2>
+    <p id="templateHint"></p>
+    <label id="templateNameRow">Название<input id="templateName" maxlength="40" autocomplete="off"></label>
+    <label id="templateSourceRow">Взять назначения из<select id="templateSource"></select></label>
+    <div id="templateDetails"></div>
+    <p id="templateError" role="alert"></p>
+    <div class="templateActions"><button type="button" id="templateCancel">Отмена</button><button type="submit" class="cta" id="templateApply"></button></div>
+  </form>
+</dialog>
+<script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="unit-transfer.js"></script><script src="templates.js"></script><script src="app.js"></script>
 </body></html>

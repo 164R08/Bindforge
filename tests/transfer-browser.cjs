@@ -533,8 +533,114 @@ async function testPage(cdp, tmp) {
   }
   assert.equal(field(verified.keys.children,'ControlGroup1'),'Q');
   assert.equal(field(verified.abilities,'AbilityPrimary2AutoCast'),'w');
+  renameSync(join(tmp,resultName),join(tmp,'sprint18-result.lst'));
+  await testTemplates({send,evaluate,dom,click,wait,choose,download,source18,tmp,resultName,readBindings});
   await testGuide({send,evaluate,dom,click,wait,page});
   assert.deepEqual(events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.text),[]);
+}
+
+// T27/T95: use only the public controls, including two independent file pickers.
+async function testTemplates({send,evaluate,dom,click,wait,choose,download,source18,tmp,resultName,readBindings}){
+  async function manual(){
+    await click('#steps button');
+    await choose(source18);
+    await wait('#modeChoice','offsetWidth');
+    await click('#chooseManual');
+  }
+  const tile=id=>'#picker [data-preview-hero='+id+']';
+  const key=name=>dom('#sets [data-binding=Ability'+name+']','textContent');
+  const setName=async name=>{
+    await evaluate("document.querySelector('#templateName').value="+JSON.stringify(name));
+    await click('#templateApply');
+  };
+  await manual();
+  await click('#renameTemplate');
+  await setName('Обычные герои');
+  await click(tile('dragon_knight'));
+  await click(tile('chen'));
+  await click('#copyTemplate');
+  await setName(' обычные герои ');
+  assert.match(await dom('#templateError','textContent'),/уже есть/);
+  await setName('Микроконтроль');
+  assert.match(await dom('#setTabs','textContent'),/Обычные герои \(2\).*Микроконтроль \(0\)/);
+  await click('[data-bulk=alt]');
+  assert.equal(await key('Primary1'),'ALT+Q');
+  await click('[data-bulk=plain]');
+  assert.equal(await key('Primary1'),'Q');
+  await click('.undoEdit');
+  assert.equal(await key('Primary1'),'ALT+Q');
+  await click('[data-bulk=press]');
+  assert.equal(await key('Primary1QuickCast'),'ALT+Q');
+  await click('[data-bulk=cast]');
+  assert.equal(await key('Primary3'),'ALT+E');
+  await click('[data-bulk=release]');
+  assert.equal(await key('Primary1'),'—');
+  assert.equal(await key('Primary3QuickCast'),'ALT+E');
+  await click(tile('chen'));
+  assert.equal(await dom(tile('chen')+' .ownerBadge','textContent'),'2');
+  assert.equal(await dom(tile('dragon_knight')+' .ownerBadge','textContent'),'1');
+  await click('#add');
+  await evaluate("document.querySelector('#templateSource').value='chen'");
+  await setName('Личный');
+  assert.equal(await key('Primary2'),'L');
+  await click('#deleteTemplate');
+  await click('#templateCancel');
+  assert.equal(await key('Primary2'),'L');
+  await click('#deleteTemplate');
+  await click('#templateApply');
+  assert.equal(await evaluate("document.querySelectorAll('#setTabs button').length"),2);
+  await evaluate("(()=>{const s=document.querySelector('#picker input');s.value='spirit';s.dispatchEvent(new Event('input'))})()");
+  await click('#addFound');
+  assert.ok(await evaluate("document.querySelectorAll('#templateDetails p').length>=3"));
+  await click('#templateApply');
+  const saved=await download('#saveTemplates','bindforge-layouts.json');
+  const content=readFileSync(saved,'utf8'), layouts=JSON.parse(content).layouts;
+  assert.doesNotMatch(content,/AutoCast|ChannelCancel|ControlGroup|KeyBindings|\.lst|Extra/);
+  assert.deepEqual(layouts[0].heroes,['dragon_knight']);
+  assert.ok(layouts[1].heroes.includes('chen')&&layouts[1].heroes.includes('storm_spirit'));
+  const bad=join(tmp,'repeated-hero.json');
+  layouts[0].heroes.push('chen');
+  writeFileSync(bad,JSON.stringify({format:'bindforge-layouts',version:1,layouts}));
+  await manual();
+  await choose(bad,'#templateFile');
+  await wait('#templateStatus','textContent.length');
+  assert.match(await dom('#templateStatus','textContent'),/Повторное назначение/);
+  assert.equal(await key('Primary1'),'Q');
+  await choose(saved,'#templateFile');
+  await wait('#templateDialog','open');
+  await click('#templateCancel');
+  assert.match(await dom('#setTabs','textContent'),/Основной/);
+  await send('Emulation.setDeviceMetricsOverride',{width:320,height:820,deviceScaleFactor:1,mobile:true});
+  await choose(saved,'#templateFile');
+  await wait('#templateDialog','open');
+  assert.ok(await evaluate("document.querySelector('#templateDialog').scrollWidth<=document.querySelector('#templateDialog').clientWidth"));
+  await click('#templateApply');
+  assert.equal(await key('Primary1'),'Q');
+  await click('#setTabs button:last-child');
+  assert.equal(await key('Primary1QuickCast'),'ALT+Q');
+  assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"),'template toolbar overflow');
+  await click('#showHeroes');
+  assert.equal(await dom(tile('chen')+' .ownerBadge','textContent'),'2');
+  assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"),'hero grid overflow');
+  await send('Emulation.clearDeviceMetricsOverride');
+  await click('#next');
+  assert.match(await dom('#exportReview','textContent'),/Обычные герои.*Dragon Knight.*Микроконтроль.*Chen/);
+  assert.equal(await dom('#download','disabled'),true);
+  assert.match(await dom('#personalReview','textContent'),/Chen/);
+  await click('#acceptPersonalChanges');
+  const parsed=readBindings(readFileSync(await download('#download',resultName),'utf8'));
+  const get=(id,name,attr='Key')=>parsed.templates.get(id).find(n=>n.name==='Ability'+name)?.children.find(n=>n.name===attr)?.value;
+  assert.equal(get('dragon_knight','Primary1'),'Q');
+  assert.equal(get('dragon_knight','Primary1','Modifier'),undefined);
+  assert.equal(get('chen','Primary1'),undefined);
+  assert.equal(get('chen','Primary2'),'L');
+  assert.equal(get('chen','Primary2AutoCast'),'L');
+  assert.equal(get('chen','Primary2','ChannelCancel'),'ALT');
+  for(const id of ['chen','storm_spirit']){
+    assert.equal(get(id,'Primary1QuickCast'),'Q');
+    assert.equal(get(id,'Primary1QuickCast','Modifier'),'ALT');
+    assert.equal(get(id,'Primary1QuickCast','Mode'),'2');
+  }
 }
 
 // T65: use the same local links, controls and preview available to a player.
@@ -909,7 +1015,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56, T62, T65, T81–T82, T85, T87–T90: transfer, undo, personal changes, backup, reimport, unit diagnostics, protection, guide and narrow layout passed.');
+    console.log('T27, T55–T56, T62, T65, T81–T82, T85, T87–T90, T95: templates, JSON, mass changes, transfer, undo, personal changes, backup, reimport, unit diagnostics, protection, guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();

@@ -9,7 +9,7 @@ const keepShared=new Set();
 const unitKeys=new Set(), unitChoices=new Map();
 let unitsOnly=false;
 let originalBytes,backupRead=0;
-const title=i=>'Раскладка '+(i+1);
+const title=i=>quickMode?'Раскладка '+(i+1):sets[i].name;
 const people=()=>[...new Set([...roster,...data.heroes])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
 function button(text,click){const b=E('button',text);b.onclick=click;return b}
 function appendQuickCastControl(cell,group,name,entry,original,slot){
@@ -37,7 +37,7 @@ function appendQuickCastControl(cell,group,name,entry,original,slot){
   cell.append(reset);
  }
 }
-function make(entries){return {entries:[...entries],targets:new Set(),source:'',sourceOpen:false}}
+function make(entries){return {name:'Основной',entries:[...entries],targets:new Set(),source:'',sourceOpen:false}}
 function updateEntry(s,name,changes,displaced){
  const old=s.entries.find(n=>n.name===name);
  const children=(old?.children||[]).filter(n=>!Object.hasOwn(changes,n.name));
@@ -58,7 +58,7 @@ function undoEdit(s){
  s.entries=entries;
  s.lastEdit=undefined;
  render();
- $('sets').querySelector('[data-binding="'+name+'"]')?.focus({preventScroll:true});
+ $('sets').querySelector(name?'[data-binding="'+name+'"]':'.bulkActions button')?.focus({preventScroll:true});
 }
 function assignKey(s,slot,variant,key,modifier){
  const name='Ability'+slot+variant;
@@ -91,7 +91,7 @@ let quickMode=true,quickSet,loaded=false,step=0,choosingMode=false;
 function activeSets(){return quickMode?[quickSet]:sets}
 let advancedVisited=false,pickerData,recipientSet;
 $('change').onclick=()=>{
- if(quickMode&&!advancedVisited){sets=[make(quickSet.entries)];advancedVisited=true}
+ if(quickMode&&!advancedVisited){sets=[{...make(quickSet.entries),source:quickSet.source}];advancedVisited=true}
  quickMode=!quickMode;
  recipientSet=quickMode?undefined:sets[0];
 
@@ -124,6 +124,7 @@ function sourceEntries(id){
  return data.templates.get(id)??data.abilities;
 }
 function hasSourceEdits(group){
+ if(group.source===null)return true;
  const originals=sourceEntries(group.source);
  if(group.entries.length!==originals.length)return true;
  const byName=new Map(originals.map(entry=>[entry.name,entry]));
@@ -141,6 +142,7 @@ function applySource(group,id){
  }
  function replace(){
   group.source=id;
+  group.baseline=undefined;
   group.entries=[...sourceEntries(id)];
   group.lastEdit=undefined;
   finish();
@@ -190,13 +192,16 @@ function attributeGrid(host,group=null,choosing=false,query=''){
      face.append(E('span',nameOf(n)));
      const owner=sets.find(s=>s.targets.has(n));
      face.setAttribute('aria-pressed',owner===group);
-     if(owner&&owner!==group){
-      face.title+=' · Перенести из раскладки '+(sets.indexOf(owner)+1);
+     if(owner){
+      const badge=E('b',sets.indexOf(owner)+1);
+      badge.className='ownerBadge';
+      face.append(badge);
+      face.title+=' · '+owner.name+(owner===group?' · Снять выбор':' → '+group.name);
       face.setAttribute('aria-label',face.title);
      }
      face.onclick=()=>{
-      if(owner)owner.targets.delete(n);
-      if(owner!==group)group.targets.add(n);
+      if(owner===group)owner.targets.delete(n);
+      else assignHeroes(group,[n]);
       hero=n;
       render();
       const updated=[...host.querySelectorAll('[data-preview-hero]')].find(tile=>tile.dataset.previewHero===n);
@@ -207,9 +212,11 @@ function attributeGrid(host,group=null,choosing=false,query=''){
    }col.append(tiles);board.append(col)
   }
   if(!board.children.length)board.append(E('p','Героев не найдено'))
- }search.oninput=fill;const tools=E('div');tools.className='atlasTools';tools.append(search,E('span','◆ Личный профиль'));
+ }
+ search.oninput=fill;
+ const tools=E('div');tools.className='atlasTools';tools.append(search,E('span','◆ Личный профиль'));
  if(group&&!choosing){
-  const heading=E('h3',title(sets.indexOf(group))+' · Выбрано: '+group.targets.size);
+  const heading=E('h3',group.name+' · Выбрано: '+group.targets.size);
   host.append(heading);
   const remaining=people().filter(n=>!data.heroes.has(n)&&!sets.some(s=>s.targets.has(n)));
   const addRemaining=button('Выбрать свободных без профиля ('+remaining.length+')',()=>{
@@ -219,11 +226,20 @@ function attributeGrid(host,group=null,choosing=false,query=''){
   addRemaining.disabled=remaining.length===0;
   const clearTargets=button('Снять весь выбор',()=>{group.targets.clear();render()});
   clearTargets.disabled=group.targets.size===0;
-  tools.append(addRemaining,clearTargets);
-  host.append(E('p','Нажмите на портрет, чтобы добавить или перенести героя. Героя с личным профилем можно выбрать вручную.'));
+  const addFound=button('Добавить найденных',()=>{
+   const ids=[...board.querySelectorAll('[data-preview-hero]')].map(b=>b.dataset.previewHero).filter(n=>!group.targets.has(n));
+   if(ids.length)confirmHeroes(group,ids);
+  });
+  addFound.id='addFound';
+  search.oninput=()=>{
+   fill();
+   addFound.hidden=!search.value.trim();
+   addFound.disabled=!board.querySelector('[aria-pressed=false]');
+  };
+  tools.append(addFound,addRemaining,clearTargets);
+  host.append(E('p','Цифра на портрете — номер шаблона. Нажмите на героя, чтобы перенести его сюда или снять выбор.'));
  }
-
- host.append(tools,board);fill()
+ host.append(tools,board);search.oninput()
 }
 $('choosePreviewHero').onclick=()=>{
  const grid=$('previewGrid');
@@ -234,6 +250,7 @@ $('choosePreviewHero').onclick=()=>{
 };
 $('closeHeroDialog').onclick=()=>$('heroDialog').close();
 function render({rejected}={}){
+ $('templateStatus').textContent='';
  if(loaded&&!quickMode){
   const picker=$('picker');
   const query=pickerData===data?picker.querySelector('input')?.value:'';
@@ -245,28 +262,31 @@ function render({rejected}={}){
  $('recipientPanel').hidden=quickMode;
 
  $('setTabs').replaceChildren(...(quickMode?[]:sets.map((set,index)=>{
-  const tab=button(title(index)+' · '+set.targets.size,()=>{
+  const tab=button((index+1)+' · '+set.name+' ('+set.targets.size+')',()=>{
    recipientSet=set;
    render();
    $('setTabs').children[index].focus({preventScroll:true});
   });
   tab.setAttribute('aria-pressed',set===recipientSet);
+  tab.title=set.name+' · Выбрано: '+set.targets.size;
   tab.setAttribute('aria-controls','sets picker');
   return tab;
  })));
  const s=quickMode?quickSet:recipientSet;
  const i=quickMode?0:sets.indexOf(s);
+ if(!quickMode){
+  const tabs=$('setTabs'),active=tabs.children[i];
+  if(active.offsetLeft<tabs.scrollLeft||active.offsetLeft+active.offsetWidth>tabs.scrollLeft+tabs.clientWidth){
+   tabs.scrollLeft=active.offsetLeft-(tabs.clientWidth-active.offsetWidth)/2;
+  }
+ }
  const box=E('section'),head=E('div');head.className='heading';
  head.append(E('h2',quickMode?'Назначения':title(i)));
- if(i>0)head.append(button('Удалить раскладку',()=>{
-  sets.splice(i,1);
-  recipientSet=sets[i-1];
-  render();
- }));
  box.append(head);
+ if(!quickMode)appendTemplateControls(box,head,s);
  const deck=E('div');
  deck.className='slots';
- const originals=sourceEntries(s.source);
+ const originals=s.baseline??sourceEntries(s.source);
  const common=UnitTransfer.scan(data).commands.filter(c=>UnitTransfer.gameplay(c.name)&&!abilityName.test(c.name));
  for(const [index,slot] of slots.entries()){
   const cell=E('div');
@@ -289,7 +309,7 @@ function render({rejected}={}){
    key.className=value?(field(entry,'Modifier')?.toUpperCase()==='ALT'?'bindAlt':'bindMain'):'emptyBinding';
    if(rejected?.owners.includes(name))key.classList.add('occupiedKey');
    if(s.lastEdit?.from===name)key.classList.add('vacatedKey');
-   if(s.lastEdit?.name===name)key.classList.add('updatedKey');
+   if(s.lastEdit?.name===name||s.lastEdit?.changed?.has(name))key.classList.add('updatedKey');
    if(rejected?.attempt===name){
     key.classList.add('rejectedKey');
     const warning=E('small',unitKeyLabel(rejected.key)+' назначена несколько раз. Сначала освободите лишнее назначение: '+rejected.owners.map(castLabel).join(', ')+'.');
@@ -331,7 +351,7 @@ function render({rejected}={}){
   const route=E('div');route.className='routeTabs';
   const source=button('',()=>{s.sourceOpen=!s.sourceOpen;render()});
   source.setAttribute('aria-expanded',s.sourceOpen);
-  source.append(E('small','Взять назначения из'),E('b',s.source?nameOf(s.source):'Общие способности'));
+  source.append(E('small','Взять назначения из'),E('b',s.source===null?'Шаблон из JSON':s.source?nameOf(s.source):'Общие способности'));
   route.append(source);area.append(route);
   if(s.sourceOpen){
    area.append(button('Использовать общие способности',()=>applySource(s,'')));
@@ -357,7 +377,9 @@ function appendLastEdit(box,s){
  status.setAttribute('role','status');
  const before=entries.find(n=>n.name===name);
  const prior=before&&UnitTransfer.combination(before);
- if(from){
+ if(s.lastEdit.batch){
+  status.append(E('span',s.lastEdit.batch));
+ }else if(from){
   status.append(E('kbd',unitKeyLabel(key)),E('span',castLabel(from)),E('b','→'),E('span',castLabel(name)));
  }else{
   status.append(E('span',castLabel(name)));
@@ -458,11 +480,16 @@ function renderDeviceMap(shown,previewHero){
  }
  const wheel=E('div');wheel.className='scrollKeys';wheel.append(cap('MWHEELUP','↑ Колесо'),cap('MWHEELDOWN','↓ Колесо'),cap('MOUSE4','M4'),cap('MOUSE5','M5'));$('mouse').replaceChildren(shell,wheel);
 }
-$('before').onclick=()=>{showOriginal=true;preview()};$('after').onclick=()=>{showOriginal=false;preview()};$('add').onclick=()=>{if(quickMode){quickMode=false}const next=make(sets[0].entries);next.source=sets[0].source;sets.push(next);recipientSet=next;render();revealRecipients()};
+$('before').onclick=()=>{showOriginal=true;preview()};$('after').onclick=()=>{showOriginal=false;preview()};
+$('add').onclick=()=>templateNameDialog('new');
+$('saveTemplates').onclick=saveTemplates;
+$('loadTemplates').onclick=()=>$('templateFile').click();
+$('templateFile').onchange=loadTemplates;
 $('file').onchange=async e=>{
  const file=e.target.files[0];
  if(!file)return;
  const id=++sequence;
+ resetTemplateImport();
  e.target.value='';
  originalBytes=undefined;
  backupRead++;
@@ -595,7 +622,7 @@ function showStep(){
  $('editNext').hidden=step!==1||choosingMode;
  $('next').textContent='К проверке';
  $('modeTitle').textContent=quickMode?'Общая раскладка':'Раскладки героев';
- $('modeHint').textContent=quickMode?(quickSet.targets.size?'Герои без личного профиля ('+quickSet.targets.size+').':'У всех героев уже есть личный профиль.'):'Выберите раскладку и отметьте героев, которые получат её клавиши.';
+ $('modeHint').textContent=quickMode?(quickSet.targets.size?'Герои без личного профиля ('+quickSet.targets.size+').':'У всех героев уже есть личный профиль.'):'Выберите шаблон и отметьте героев. JSON сохраняет все шаблоны и их героев. Файл .lst для игры доступен на шаге проверки.';
  $('change').textContent=quickMode?'Выбрать героев вручную':'Вернуться к быстрой установке';
  if(step===2)renderExportReview();
 }
