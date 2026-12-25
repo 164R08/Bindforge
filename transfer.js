@@ -155,6 +155,14 @@ function resultEntries(data, sets, hero) {
       incoming = {...entry, children:parsed.children};
     }
     const prior = base.find(n => n.name === incoming.name);
+    // Moving W out of this slot is not a request to delete a recipient's L.
+    // Explicit Delete has no displacement guard and is reviewed before download.
+    if(existing && incoming.displaced){
+      const normalize = typeof module==='undefined' ? normalizeKeyCode : require('./keyboard.js').normalizeKeyCode;
+      const key = prior && normalize(bindingValue(prior,'Key'));
+      const modifier = prior && bindingValue(prior,'Modifier')?.toUpperCase();
+      if(!key || [modifier,key].filter(Boolean).join('+')!==incoming.displaced) continue;
+    }
     merged.set(incoming.name, mergeBinding(data, prior, incoming));
   }
   for (const entry of base) if (!merged.has(entry.name)) merged.set(entry.name,entry);

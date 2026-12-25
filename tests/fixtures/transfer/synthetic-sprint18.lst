@@ -1,0 +1,34 @@
+// Synthetic editor test only. Do not install in Dota 2.
+"KeyBindings"
+{
+  "PerUnitKeybinds" "1"
+  "Keys"
+  {
+    "AbilityPrimary1" { "Key" "Q" }
+    "AbilityPrimary2" { "Key" "W" }
+    "AbilityPrimary3QuickCast" { "Key" "E" "Mode" "2" }
+    "AbilityUltimateQuickCast" { "Key" "R" "Mode" "1" }
+    "AbilityPrimary2AutoCast" { "Key" "w" "Modifier" "ALT" }
+    "ControlGroup1" { "Key" "Q" }
+    "HeroStop" { "Key" "S" }
+    "HeroAttack" { "Key" "A" }
+    "HeroSelect" { "Key" "F1" }
+    "ControlGroupCycle" { "Key" "TAB" }
+    "CameraGrip" { "Key" "MOUSE3" }
+    "ShopTabConsumables" { "Key" "S" }
+  }
+  "Units"
+  {
+    "npc_dota_hero_chen"
+    {
+      "AbilityPrimary1" { "Key" "Q" "Modifier" "ALT" }
+      "AbilityPrimary2" { "Key" "L" "Mode" "-1" "ChannelCancel" "ALT" }
+      "AbilityPrimary2AutoCast" { "Key" "L" "Modifier" "ALT" }
+    }
+    "npc_dota_hero_dragon_knight"
+    {
+      "AbilityPrimary1" { "Key" "Q" }
+      "AbilityPrimary2" { "Key" "W" "Mode" "-1" "Extra" "keep" }
+    }
+  }
+}

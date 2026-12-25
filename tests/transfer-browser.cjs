@@ -194,9 +194,12 @@ async function testPage(cdp, tmp) {
   await click('#picker [data-preview-hero=axe]');
   if(await dom('#showKeys','offsetWidth'))await click('#showKeys');
   await setHeroKey('AbilityPrimary1','KeyW');
-  assert.match(await dom('#bindingConflict','textContent'),/W.*Слот 2.*Quick Cast/);
-  assert.equal(await dom('#sets .rejectedKey','textContent'),'Q');
-  assert.equal(await dom('#sets .occupiedKey','textContent'),'W');
+  assert.match(await dom('#sets .editNotice','textContent'),/W.*Слот 2.*Quick Cast.*→.*Слот 1/);
+  assert.equal(await dom('#sets .updatedKey','textContent'),'W');
+  assert.equal(await dom('#sets .vacatedKey','textContent'),'—');
+  await click('#sets .undoEdit');
+  assert.equal(await dom('#sets [data-binding=AbilityPrimary1]','textContent'),'Q');
+  assert.equal(await dom('#sets [data-binding=AbilityPrimary2QuickCast]','textContent'),'W');
   await click('#sets .routeTabs button');
   assert.equal(await evaluate("document.querySelectorAll('#sets [title^=Invoker]').length"),0);
   await click('#sets [title^=Chen]');
@@ -220,12 +223,15 @@ async function testPage(cdp, tmp) {
   await choose(cleared);
   await wait('#modeChoice','offsetWidth');
   await click('#chooseQuick');
-  // T72: reproduce the empty first slot and occupied W from the player's example.
+  // T87: reproduce the empty first slot and occupied W from the player's example.
   await setHeroKey('AbilityPrimary1','Delete');
   await setHeroKey('AbilityPrimary1','KeyW');
-  assert.match(await dom('#bindingConflict','textContent'),/W.*Слот 2.*Обычный каст/);
-  assert.equal(await dom('#sets .rejectedKey','textContent'),'—');
-  assert.equal(await dom('#sets .occupiedKey','textContent'),'W');
+  assert.match(await dom('#sets .editNotice','textContent'),/W.*Слот 2.*Обычный каст/);
+  assert.equal(await dom('#sets .updatedKey','textContent'),'W');
+  assert.equal(await dom('#sets .vacatedKey','textContent'),'—');
+  await click('#sets .undoEdit');
+  assert.equal(await dom('#sets [data-binding=AbilityPrimary1]','textContent'),'—');
+  assert.equal(await dom('#sets [data-binding=AbilityPrimary2]','textContent'),'W');
   await setHeroKey('AbilityPrimary1','KeyQ');
   assert.equal(await evaluate("document.querySelector('#bindingConflict')"),null);
   await click('#next');
@@ -484,6 +490,49 @@ async function testPage(cdp, tmp) {
     assert.equal(await dom('#release-AbilityPrimary2QuickCast','checked'),false);
     renameSync(copy,join(tmp,mode+'-protected.lst'));
   }
+  // T90: actual capture, target-aware review and the verified download.
+  await click('#steps button');
+  const source18=resolve(__dirname,'fixtures/transfer/synthetic-sprint18.lst');
+  await choose(source18);
+  await wait('#modeChoice','offsetWidth');
+  await click('#chooseManual');
+  for(const id of ['chen','dragon_knight','axe'])await click('#picker [data-preview-hero='+id+']');
+  if(await dom('#showKeys','offsetWidth'))await click('#showKeys');
+  assert.match(await dom('#sets .groupInfo','textContent'),/Выбор группы 1.*Ctrl/);
+  await setHeroKey('AbilityPrimary1','KeyS');
+  assert.match(await dom('#sets .commandRisk','textContent'),/Остановка/);
+  assert.doesNotMatch(await dom('#sets','textContent'),/ShopTabConsumables/);
+  await click('#next');
+  assert.match(await dom('#exportReview .commandRisk','textContent'),/Остановка.*Героев: 3/);
+  assert.deepEqual((await dom('#exportReview .commandRisk p','textContent')).split(', ').sort(),['Axe','Chen','Dragon Knight']);
+  await click('#back');
+  if(await dom('#showKeys','offsetWidth'))await click('#showKeys');
+  await click('#sets .undoEdit');
+  await setHeroKey('AbilityPrimary1','KeyW');
+  assert.equal(await dom('#sets [data-binding=AbilityPrimary2]','textContent'),'—');
+  await send('Emulation.setDeviceMetricsOverride',{width:320,height:820,deviceScaleFactor:1,mobile:true});
+  assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.undoEdit').offsetWidth>0"),'mobile undo');
+  await click('#next');
+  assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'personal review overflow');
+  assert.equal(await dom('#download','disabled'),true);
+  assert.equal(await evaluate("document.querySelector('#exportReview .commandRisk')"),null);
+  assert.match(await dom('#personalReview','textContent'),/Chen.*Alt\+Q.*Стало: W/);
+  assert.match(await dom('#personalReview','textContent'),/Chen.*Сохранено личное назначение · Слот 2 · Обычный каст · L/);
+  assert.match(await dom('#personalReview','textContent'),/Dragon Knight.*Было: W.*Стало: Без клавиши/);
+  await click('#acceptPersonalChanges');
+  assert.equal(await dom('#download','disabled'),false);
+  await click('#back');
+  await click('#next');
+  assert.equal(await dom('#download','disabled'),true);
+  await click('#acceptPersonalChanges');
+  await send('Emulation.clearDeviceMetricsOverride');
+  const verified=readBindings(readFileSync(await download('#download',resultName),'utf8'));
+  for(const id of ['chen','dragon_knight','axe']){
+    assert.equal(field(verified.templates.get(id),'AbilityPrimary1'),'W');
+    assert.equal(field(verified.templates.get(id),'AbilityPrimary2'),id==='chen'?'L':undefined);
+  }
+  assert.equal(field(verified.keys.children,'ControlGroup1'),'Q');
+  assert.equal(field(verified.abilities,'AbilityPrimary2AutoCast'),'w');
   await testGuide({send,evaluate,dom,click,wait,page});
   assert.deepEqual(events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.text),[]);
 }
@@ -860,7 +909,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T55–T56, T62, T65, T81–T82, T85: backup, verification, selective export, cleared Cast, reimport, manual transfer, unit diagnostics, shared key protection, unit transfers, blocking, interactive guide and narrow layout passed.');
+    console.log('T55–T56, T62, T65, T81–T82, T85, T87–T90: transfer, undo, personal changes, backup, reimport, unit diagnostics, protection, guide and narrow layout passed.');
   } finally {
     cdp?.close();
     child.kill();

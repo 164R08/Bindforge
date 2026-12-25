@@ -394,6 +394,26 @@ body>header b{font-size:21px;color:#eee9d9}
 .unitMove select[aria-invalid=true]{border-color:#f5ab90}
 #unitReview .unitError,#unitReview .unitWarning{color:#ffc19b}
 #exportReview,#outcome{overflow-wrap:anywhere;min-width:0}
+#editing #sets .slotBinding .vacatedKey{color:#ffd2ae;background:#402d24;border:1px dashed #e2a577}
+#editing #sets .slotBinding .updatedKey:not(.emptyBinding){color:#c8f3da;background:#214739;border-color:#86c9a5}
+#editing #sets .slotBinding .updatedKey:focus-visible{outline:2px solid #abe3c1;outline-offset:2px}
+#sets .slotRisk.groupInfo,.reviewRisk.groupInfo{color:#ebd699}
+.reviewRisk{padding:9px 12px;border-left:3px solid currentColor;background:#272e2c;margin:8px 0;color:#ffc19b}
+.reviewRisk summary{line-height:1.45}
+.editNotice,.editNotice [role=status]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.editNotice{border:1px solid #486456;background:#1a3028;padding:9px 12px;margin:12px 0;border-radius:6px;justify-content:space-between}
+.editNotice [role=status]{font-size:14px;color:#d4e5da;overflow-wrap:anywhere}
+.editNotice kbd{font:bold 16px/1.2 monospace;border:1px solid #789685;border-bottom-width:3px;border-radius:5px;padding:4px 8px}
+.editNotice b{color:#a7e8be;font-size:20px}
+#editing .undoEdit{background:#203c31;color:#c5f6da;border:1px solid #76ae8b;border-radius:5px;min-height:38px;padding:7px 14px}
+#personalReview{border:1px solid #e3a16d;background:#31271f;color:#ffe0c0;padding:16px;border-radius:8px;overflow-wrap:anywhere}
+#personalReview label{display:flex;align-items:center;gap:10px;padding:12px 0 0;cursor:pointer}
+#personalReview input{width:20px;height:20px;flex:none;accent-color:#e4bd83}
+#personalReview ul{margin-bottom:14px}
+@media(prefers-reduced-motion:no-preference){
+ #editing .updatedKey,#editing .vacatedKey{animation:keyMove .4s ease-out}
+ @keyframes keyMove{from{box-shadow:0 0 0 4px #ffdea577;transform:translateY(-3px)}}
+}
 @media(max-width:660px){
  .unitKeys{grid-template-columns:repeat(3,minmax(0,1fr))}
  .unitMove{grid-template-columns:minmax(0,1fr);gap:7px}

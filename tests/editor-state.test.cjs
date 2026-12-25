@@ -174,18 +174,12 @@ test('T10: changing sources protects manual edits and keeps recipients and previ
   assert.equal(dialog.open, false);
 });
 
-test('T53: a deliberate Delete is distinct from an empty source, a newly ambiguous pair blocks export', async () => {
+test('T53/T87: moving a key to Quick Cast clears Cast even in quick mode', async () => {
   const {run,load,element} = createEditor();
   const source = '"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "Q" } "AbilityPrimary2" { "Key" "W" } } }';
   await load('input.lst',async()=>new TextEncoder().encode(source));
   element('chooseQuick').onclick();
   run("assignKey(quickSet,'Primary1','QuickCast','Q','')");
-  element('steps').children[2].onclick();
-  assert.equal(element('download').disabled,true);
-  assert.match(element('outcome').textContent,/совпадает/);
-  assert.equal(run('exportText'),undefined);
-  element('back').onclick();
-  run("assignKey(quickSet,'Primary1','','','')");
   element('steps').children[2].onclick();
   assert.equal(element('download').disabled,false);
   const entries = run("readBindings(exportText).templates.get('axe')");
@@ -193,7 +187,7 @@ test('T53: a deliberate Delete is distinct from an empty source, a newly ambiguo
   assert.equal(entries.find(n=>n.name==='AbilityPrimary1QuickCast').children[0].value,'Q');
 });
 
-test('T72: a second slot cannot take the same key across cast types, Alt is separate',async()=>{
+test('T87: move across slots and cast types, normalize aliases, undo atomically, distinguish Alt',async()=>{
   const {run,load,element}=createEditor();
   const source='"KeyBindings" { "Keys" { "AbilityPrimary1" {} "AbilityPrimary2" { "Key" "w" } "AbilityUltimateQuickCast" { "Key" "PGUP" } } }';
   await load('keys.lst',async()=>new TextEncoder().encode(source));
@@ -201,6 +195,10 @@ test('T72: a second slot cannot take the same key across cast types, Alt is sepa
   const original=run('JSON.stringify(quickSet.entries)');
   for(const key of ['W','PAGEUP'])for(const variant of ['','QuickCast']){
     run(`assignKey(quickSet,'Primary1','${variant}','${key}','')`);
+    assert.equal(run(`quickSet.entries.find(n=>n.name==='AbilityPrimary1${variant}').children.find(n=>n.name==='Key').value`),key);
+    assert.equal(run('quickSet.entries.filter(n=>n.cleared).length'),1);
+    assert.equal(run('quickSet.entries.find(n=>n.cleared).name'),key==='W'?'AbilityPrimary2':'AbilityUltimateQuickCast');
+    run('undoEdit(quickSet)');
     assert.equal(run('JSON.stringify(quickSet.entries)'),original);
   }
   run("assignKey(quickSet,'Primary1','','W','ALT')");
@@ -236,10 +234,77 @@ test('T72: pre-existing overlaps are preserved, adding a third binding is blocke
   assert.equal(element('download').disabled,false);
   assert.equal(run("readBindings(exportText).templates.get('axe').map(combo).join(',')"),'W,W');
   element('back').onclick();
+  run("assignKey(quickSet,'Ultimate','','W','')");
+  assert.equal(run('quickSet.entries.length'),2);
+  assert.equal(run('quickSet.lastEdit'),undefined);
   run("updateEntry(quickSet,'AbilityUltimate',{Key:'W'})");
   element('steps').children[2].onclick();
   assert.equal(element('download').disabled,true);
   assert.match(element('outcome').textContent,/Слот 6/);
+});
+
+async function sprint18(){
+  const editor=createEditor();
+  await editor.load('sprint18.lst',async()=>fs.readFileSync(require.resolve('./fixtures/transfer/synthetic-sprint18.lst')));
+  editor.element('chooseQuick').onclick();
+  return editor;
+}
+
+test('T88: preserve a different recipient key, guard personal replacements and explicit deletion',async()=>{
+  const {run,element}=await sprint18();
+  run("quickSet.targets=new Set(['chen','dragon_knight']);assignKey(quickSet,'Primary1','','W','')");
+  const result=id=>run(`resultEntries(data,activeSets(),'${id}').filter(n=>n.name==='AbilityPrimary2').map(combo).join('')`);
+  assert.equal(result('chen'),'L');
+  assert.equal(result('dragon_knight'),'');
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  assert.equal(run('exportText'),undefined);
+  const box=element('personalReview');
+  const approve=box.children.at(-1).children[0];
+  approve.checked=true;
+  approve.onchange();
+  assert.equal(element('download').disabled,false,element('outcome').textContent);
+  const saved=run('exportText');
+  assert.ok(saved.includes('"Key" "L" "Mode" "-1" "ChannelCancel" "ALT"'));
+  assert.ok(saved.includes('"AbilityPrimary2AutoCast" { "Key" "L" "Modifier" "ALT" }'));
+  assert.ok(saved.includes('"Extra" "keep"'));
+  approve.checked=false;
+  approve.onchange();
+  assert.equal(run('exportText'),undefined);
+  element('back').onclick();
+  run("assignKey(quickSet,'Primary2','','','')");
+  assert.equal(result('chen'),'');
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,true);
+  assert.equal(run('exportText'),undefined);
+});
+
+test('T87: move across Quick Cast rows without changing either Mode, undo and reset source',async()=>{
+  const {run,element}=await sprint18();
+  run("assignKey(quickSet,'Ultimate','QuickCast','E','')");
+  assert.equal(run("quickSet.entries.filter(n=>n.name.endsWith('QuickCast')).map(n=>field(n,'Mode')).join()"),'2,1');
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled,false,element('outcome').textContent);
+  const saved=run("readBindings(exportText).templates.get('axe')");
+  const value=(name,attr)=>saved.find(n=>n.name===name).children.find(n=>n.name===attr)?.value;
+  assert.equal(value('AbilityPrimary3QuickCast','Key'),undefined);
+  assert.equal(value('AbilityPrimary3QuickCast','Mode'),'2');
+  assert.equal(value('AbilityUltimateQuickCast','Key'),'E');
+  assert.equal(value('AbilityUltimateQuickCast','Mode'),'1');
+  element('back').onclick();
+  run("applySource(quickSet,'chen')");
+  element('sourceReplace').onclick();
+  assert.equal(run('quickSet.lastEdit'),undefined);
+});
+
+test('T89: group selection, stop, attack, hero selection, cycling and camera warn in context',async()=>{
+  const {run}=await sprint18();
+  for(const [key,label] of [['Q','Выбор группы 1'],['S','Остановка'],['A','Атака'],['F1','Выбор героя'],['TAB','Следующий юнит'],['MOUSE3','Захват камеры']]){
+    const risks=run(`bindingRisks({children:[{name:'Key',value:'${key}'}]},UnitTransfer.scan(data).commands.filter(c=>UnitTransfer.gameplay(c.name)&&!abilityName.test(c.name)))`);
+    assert.equal(risks.length,1);
+    assert.ok(risks[0].text.includes(label));
+    assert.equal(risks[0].level,key==='Q'?'groupInfo':'commandRisk');
+  }
 });
 
 test('T55: a late backup check cannot confirm a different import, invalid UTF-8 invalidates both copies',async()=>{

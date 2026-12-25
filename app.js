@@ -38,37 +38,47 @@ function appendQuickCastControl(cell,group,name,entry,original,slot){
  }
 }
 function make(entries){return {entries:[...entries],targets:new Set(),source:'',sourceOpen:false}}
-function updateEntry(s,name,changes){
+function updateEntry(s,name,changes,displaced){
  const old=s.entries.find(n=>n.name===name);
  const children=(old?.children||[]).filter(n=>!Object.hasOwn(changes,n.name));
  for(const [k,v] of Object.entries(changes))if(v)children.push({name:k,value:v});
  const raw='"'+name+'"\n{\n'+children.map(n=>n.start!==undefined?data.source.slice(n.start,n.end):'"'+n.name+'" "'+n.value+'"').join('\n')+'\n}';
  const cleared=Object.hasOwn(changes,'Key')?!changes.Key:old?.cleared;
- const entry={name,children,raw,cleared};
+ const entry={name,children,raw,cleared,displaced:Object.hasOwn(changes,'Key')?displaced:old?.displaced};
  if(old)s.entries.splice(s.entries.indexOf(old),1,entry);else s.entries.push(entry);
 }
 function edit(s,name,changes){
+ s.lastEdit={entries:[...s.entries],name};
  updateEntry(s,name,changes);
  render();
 }
+function undoEdit(s){
+ if(!s.lastEdit)return;
+ const {entries,name}=s.lastEdit;
+ s.entries=entries;
+ s.lastEdit=undefined;
+ render();
+ $('sets').querySelector('[data-binding="'+name+'"]')?.focus({preventScroll:true});
+}
 function assignKey(s,slot,variant,key,modifier){
- const name='Ability'+slot;
+ const name='Ability'+slot+variant;
  const combination=[modifier.toUpperCase(),normalizeKeyCode(key)].filter(Boolean).join('+');
- const current=s.entries.find(entry=>entry.name===name+variant);
- if(key&&(!current||UnitTransfer.combination(current)!==combination)){
-  const taken=s.entries.find(entry=>transferable(entry)&&abilityName.exec(entry.name)[1]!==slot
-    &&UnitTransfer.combination(entry)===combination);
-  if(taken){
-   render({rejected:{attempt:name+variant,owner:taken.name,key:combination}});
-   return;
-  }
+ const current=s.entries.find(entry=>entry.name===name);
+ if(key&&current&&UnitTransfer.combination(current)===combination){
+  render();
+  return;
  }
- const other=s.entries.find(entry=>entry.name===(variant?name:name+'QuickCast'));
- if(!quickMode&&key&&other&&normalizeKeyCode(field(other,'Key'))===normalizeKeyCode(key)
-    &&(field(other,'Modifier')||'').toUpperCase()===modifier.toUpperCase()){
-  updateEntry(s,other.name,{Key:'',Modifier:''});
+ const owners=key?s.entries.filter(entry=>transferable(entry)&&UnitTransfer.combination(entry)===combination):[];
+ if(owners.length>1){
+  render({rejected:{attempt:name,owners:owners.map(n=>n.name),key:combination}});
+  return;
  }
- edit(s,name+variant,{Key:key,Modifier:key?modifier:''});
+ const from=owners[0]?.name;
+ s.lastEdit={entries:[...s.entries],name,from,key:key?combination:''};
+ if(from)updateEntry(s,from,{Key:'',Modifier:''},combination);
+ updateEntry(s,name,{Key:key,Modifier:key?modifier:''});
+ render();
+ $('sets').querySelector('[data-binding="'+name+'"]')?.focus({preventScroll:true});
 }
 function capture(b,save){if(!loaded){$('file').click();return}b.classList.add('listening');b.textContent='Нажмите…';b.focus();b.onblur=render;
  function finish(key,mod){b.onblur=null;b.onkeydown=null;b.onpointerdown=null;b.onwheel=null;save(key,mod)}
@@ -132,6 +142,7 @@ function applySource(group,id){
  function replace(){
   group.source=id;
   group.entries=[...sourceEntries(id)];
+  group.lastEdit=undefined;
   finish();
  }
  if(group.source===id){
@@ -276,10 +287,12 @@ function render({rejected}={}){
    const key=button(value||'—',()=>capture(key,(k,m)=>assignKey(s,slot,suffix,k,m)));
    key.dataset.binding=name;
    key.className=value?(field(entry,'Modifier')?.toUpperCase()==='ALT'?'bindAlt':'bindMain'):'emptyBinding';
-   if(rejected?.owner===name)key.classList.add('occupiedKey');
+   if(rejected?.owners.includes(name))key.classList.add('occupiedKey');
+   if(s.lastEdit?.from===name)key.classList.add('vacatedKey');
+   if(s.lastEdit?.name===name)key.classList.add('updatedKey');
    if(rejected?.attempt===name){
     key.classList.add('rejectedKey');
-    const warning=E('small',unitKeyLabel(rejected.key)+' уже занята. '+castLabel(rejected.owner));
+    const warning=E('small',unitKeyLabel(rejected.key)+' назначена несколько раз. Сначала освободите лишнее назначение: '+rejected.owners.map(castLabel).join(', ')+'.');
     warning.className='bindingConflict';
     warning.id='bindingConflict';
     warning.setAttribute('role','alert');
@@ -291,12 +304,10 @@ function render({rejected}={}){
    row.append(key,E('small',cast));
    cell.append(row);
    if(value){
-    const assigned=UnitTransfer.combination(entry);
-    const occupied=common.filter(c=>c.key===assigned).map(c=>UnitTransfer.commandLabel(c.name));
-    if(occupied.length){
-     const note=E('small',unitKeyLabel(assigned)+' · '+occupied.join(', ')+'. Способность может перекрыть команду.');
+    for(const risk of bindingRisks(entry,common)){
+     const note=E('small',risk.text);
      note.setAttribute('role','status');
-     note.className='slotRisk';
+     note.className='slotRisk '+risk.level;
      notes.append(note);
     }
    }
@@ -311,7 +322,9 @@ function render({rejected}={}){
   cell.append(notes);
   deck.append(cell);
  }
- box.append(deck,E('p','Нажмите на клавишу для переназначения. Delete очищает её, Esc отменяет ввод. Пустое место в исходной раскладке сохраняет клавишу получателя.'));
+ box.append(deck);
+ if(s.lastEdit)appendLastEdit(box,s);
+ box.append(E('p','Выберите слот и нажмите клавишу. Занятая клавиша перейдёт в этот слот. Delete очищает назначение, Esc отменяет ввод. Пустое место в исходной раскладке сохраняет клавишу получателя.'));
  appendCommandList(box,common,$('sets').querySelector('.commandList')?.open);
  if(!quickMode){
   const area=E('div');area.className='routing';
@@ -335,6 +348,42 @@ const castModes=[['','Обычный каст'],['QuickCast','Quick Cast']];
 function castLabel(name){
  const [,slot,suffix='']=abilityName.exec(name);
  return 'Слот '+(slots.indexOf(slot)+1)+' · '+castModes.find(([mode])=>mode===suffix)[1];
+}
+function appendLastEdit(box,s){
+ const {name,from,key,entries}=s.lastEdit;
+ const bar=E('div');
+ bar.className='editNotice';
+ const status=E('div');
+ status.setAttribute('role','status');
+ const before=entries.find(n=>n.name===name);
+ const prior=before&&UnitTransfer.combination(before);
+ if(from){
+  status.append(E('kbd',unitKeyLabel(key)),E('span',castLabel(from)),E('b','→'),E('span',castLabel(name)));
+ }else{
+  status.append(E('span',castLabel(name)));
+  if(key===undefined)status.append(E('span','Изменён режим применения'));
+  else status.append(E('kbd',unitKeyLabel(prior||'—')),E('b','→'),E('kbd',unitKeyLabel(key||'—')));
+ }
+ const undo=button('Отменить',()=>undoEdit(s));
+ undo.className='undoEdit';
+ undo.setAttribute('aria-label','Отменить последнее изменение раскладки');
+ bar.append(status,undo);
+ box.append(bar);
+}
+function bindingRisks(entry,commands){
+ const key=UnitTransfer.combination(entry);
+ if(!key)return [];
+ const risks=[];
+ for(const cmd of commands){
+  if(cmd.key!==key)continue;
+  const label=unitKeyLabel(key)+' · '+UnitTransfer.commandLabel(cmd.name);
+  if(cmd.group){
+   risks.push({level:'groupInfo',text:label+'. С выбранным героем способность может сработать вместо выбора группы. Назначение группы через Ctrl проверяйте отдельно.'});
+  }else{
+   risks.push({level:'commandRisk',text:label+'. При выборе героя эта команда может стать недоступна на '+unitKeyLabel(key)+'.'});
+  }
+ }
+ return risks;
 }
 function slotBindingLabels(entries,slot,suffix){
  const name='Ability'+slot+suffix;
@@ -559,6 +608,7 @@ function changedSlots(before,after){
    if(from.length===to.length&&from.every((binding,i)=>binding===to[i]))continue;
    changes.push({
     label:'Слот '+(index+1)+' · '+cast,
+    hadBinding:from.length>0,
     from:from.join(' / ')||'Без клавиши',
     to:to.join(' / ')||'Без клавиши'
    });
@@ -952,8 +1002,69 @@ function checkCastPairs(plan){
   }
  }
 }
+// Compare the actual merged result with each selected personal profile.
+// Empty source slots and unrelated heroes do not require a decision.
+function personalChanges(parsed){
+ const changes=[];
+ for(const set of activeSets())for(const id of set.targets){
+  if(!data.templates.has(id))continue;
+  const after=parsed.templates.get(id);
+  const rows=changedSlots(data.templates.get(id),after).filter(row=>row.hadBinding);
+  if(!rows.length)continue;
+  const kept=[];
+  for(const entry of set.entries){
+   if(!entry.displaced)continue;
+   const saved=after.find(n=>n.name===entry.name);
+   const key=saved&&UnitTransfer.combination(saved);
+   if(key)kept.push(castLabel(entry.name)+' · '+unitKeyLabel(key));
+  }
+  changes.push({id,rows,kept});
+ }
+ return changes;
+}
+function askPersonalApproval(host,changes,onChange){
+ host.hidden=false;
+ host.append(E('h3','Изменятся личные назначения · '+changes.length),
+  E('p','Проверьте замены и удаление клавиш. Чтобы сохранить исходный профиль, вернитесь к раскладкам и снимите выбор с героя.'));
+ for(const {id,rows,kept} of changes){
+  host.append(E('strong',nameOf(id)),changeList(rows));
+  for(const label of kept)host.append(E('p','Сохранено личное назначение · '+label));
+ }
+ const label=E('label');
+ const check=E('input');
+ check.type='checkbox';
+ check.id='acceptPersonalChanges';
+ check.onchange=()=>onChange(check.checked);
+ label.append(check,E('span','Применить перечисленные изменения личных назначений'));
+ host.append(label);
+}
+function appendCommandRisks(host,parsed,commands){
+ const common=commands.filter(c=>UnitTransfer.gameplay(c.name)&&!abilityName.test(c.name));
+ const risks=new Map();
+ for(const set of activeSets())for(const id of set.targets){
+  for(const entry of parsed.templates.get(id)||[]){
+   if(!transferable(entry))continue;
+   for(const risk of bindingRisks(entry,common)){
+    const text=castLabel(entry.name)+' · '+risk.text;
+    if(!risks.has(text))risks.set(text,{level:risk.level,names:[]});
+    risks.get(text).names.push(nameOf(id));
+   }
+  }
+ }
+ if(!risks.size)return;
+ host.append(E('h3','Совпадения с общими командами'));
+ for(const [text,{level,names}] of risks){
+  const item=E('details');
+  item.className='reviewRisk '+level;
+  item.append(E('summary',text+' Героев: '+names.length),E('p',names.join(', ')));
+  host.append(item);
+ }
+}
 function renderExportReview(){
  const host=$('exportReview');
+ const personal=$('personalReview');
+ personal.replaceChildren();
+ personal.hidden=true;
  const download=$('download');
  host.replaceChildren();
  $('sharedReview').replaceChildren();
@@ -989,15 +1100,23 @@ function renderExportReview(){
     label:m.path,from:unitKeyLabel(m.key),to:unitKeyLabel(m.to)
    }))));
   }
-  host.append(E('p','AutoCast, предметы, группы и общие команды курьера сохраняют свои записи. Действие клавиш проверьте в тренировке.'));
-  if(!unitsOnly)appendHeroReview(host,parsed,heroes);
+  host.append(E('p','Bindforge сохраняет существующие записи AutoCast, предметов, групп и команд курьера. После смены клавиши Dota 2 может изменить связанное сочетание с Alt. Проверьте AutoCast и применение на себя в тренировке.'));
+  if(!unitsOnly){
+   appendCommandRisks(host,parsed,plan.unitPlan.commands);
+   appendHeroReview(host,parsed,heroes);
+  }
   appendUnitBindingReview(host,parsed);
-  exportText=result;
-  download.disabled=false;
-  $('outcome').dataset.error='false';
-  $('outcome').textContent=plan.unitHolds?.size?
-   'Общие назначения сохранены для защиты юнитов: '+plan.unitHolds.size+'. Проверьте список перед скачиванием.':
-   'Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
+  function allowDownload(ok){
+   exportText=ok?result:undefined;
+   download.disabled=!ok;
+   $('outcome').dataset.error=String(!ok);
+   $('outcome').textContent=!ok?'Подтвердите изменения личных назначений в начале проверки.':
+    plan.unitHolds?.size?'Общие назначения сохранены для защиты юнитов: '+plan.unitHolds.size+'. Проверьте список перед скачиванием.':
+    'Копия соответствует плану. Действия в игре нужно проверить в тренировке.';
+  }
+  const changes=unitsOnly?[]:personalChanges(parsed);
+  if(changes.length)askPersonalApproval(personal,changes,allowDownload);
+  allowDownload(!changes.length);
  }catch(err){
   host.replaceChildren();
   $('outcome').dataset.error='true';
